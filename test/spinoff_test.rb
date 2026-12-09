@@ -74,6 +74,13 @@ class SpinoffTest < Minitest::Test
                  @items.where(price: 1..5).where(price: 1...5).sql
   end
 
+  def test_reverse_order_map_and_select_map
+    assert_equal [3, 2, 1], @items.reverse_order(:id).select_map(:id)
+    assert_equal %w[gone active active], @items.reverse_order(:status, :id).select_map(:status)
+    assert_equal %w[Pen Ink], @items.where(status: "active").order(:id).map { |r| r["name"] }
+    assert_equal [], @items.where(id: 99).select_map(:name)
+  end
+
   private
 
   def ids(dataset) = dataset.order(:id).all.map { |r| r["id"] }

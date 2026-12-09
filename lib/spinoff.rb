@@ -175,6 +175,9 @@ module Spinoff
       copy(orders: columns.map { |c| c.is_a?(Order) ? c.to_sql : Spinoff.quote(c) })
     end
 
+    # reverse_order(:day, :id) is order(Spinoff.desc(:day), Spinoff.desc(:id)).
+    def reverse_order(*columns) = copy(orders: columns.map { |c| Spinoff.desc(c).to_sql })
+
     def limit(count, offset = nil) = copy(limit: count, offset: offset || @offset)
     def offset(count) = copy(offset: count)
 
@@ -187,6 +190,21 @@ module Spinoff
     def each(&block)
       @db.each_row(select_sql, @binds, &block)
       self
+    end
+
+    # The block's value for each row, in order.
+    def map
+      values = []
+      each { |row| values << yield(row) }
+      values
+    end
+
+    # The values of one column, in order: select_map(:id) => [1, 2, 3].
+    def select_map(column)
+      key = column.to_s
+      values = []
+      select(column).each { |row| values << row[key] }
+      values
     end
 
     def first

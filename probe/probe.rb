@@ -35,6 +35,8 @@ show "IS NULL", items.where(price: nil).select(:name).all
 show "exclude", items.exclude(status: "gone").exclude(status: nil).order(Spinoff.desc(:price)).select(:name, :price).all
 show "string where", items.where("price > ? AND weight < ?", 200, 1.0).order(:name).select(:name).all
 show "limit offset", items.order(:id).limit(2, 1).select(:id).all
+show "reverse_order", items.reverse_order(:status, :id).select_map(:id)
+show "map", items.order(:id).map { |row| "#{row["id"]}:#{row["name"]}" }
 show "offset only", items.order(:id).offset(3).select(:id).all
 show "get", items.where(id: 4).get(:name)
 show "empty?", [items.where(id: 1).empty?, items.where(id: 99).empty?]

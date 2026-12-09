@@ -28,10 +28,15 @@ show "missing", items.where(id: 99).first
 show "count", items.count
 show "active count", items.where(status: "active").count
 show "IN", items.where(id: [1, 3, 5]).select(:id, :name).all
+show "ranges", [items.where(price: 120..450).order(:id).select_sql, items.where(price: 120..450).count,
+                items.where(price: 120...450).count, items.where(price: 300..).count, items.where(price: ..300).count,
+                items.where(weight: 0.3...1.25).count, items.exclude(price: 0..300).count]
 show "IS NULL", items.where(price: nil).select(:name).all
 show "exclude", items.exclude(status: "gone").exclude(status: nil).order(Spinoff.desc(:price)).select(:name, :price).all
 show "string where", items.where("price > ? AND weight < ?", 200, 1.0).order(:name).select(:name).all
 show "limit offset", items.order(:id).limit(2, 1).select(:id).all
+show "reverse_order", items.reverse_order(:status, :id).select_map(:id)
+show "map", items.order(:id).map { |row| "#{row["id"]}:#{row["name"]}" }
 show "offset only", items.order(:id).offset(3).select(:id).all
 show "get", items.where(id: 4).get(:name)
 show "empty?", [items.where(id: 1).empty?, items.where(id: 99).empty?]
@@ -39,6 +44,18 @@ show "sql", items.where(name: "Book's end", id: [1, 2]).exclude(price: nil).orde
 show "select_sql", items.where(status: "active").where("price > ?", 10).select_sql
 show "update", items.where(status: "active").update(status: "sold", price: 5)
 show "after update", items.where(status: "sold").select(:id, :price).order(:id).all
+show "lit insert", items.where(id: items.insert(name: Spinoff.lit("upper(?)", "lit"), price: Spinoff.lit("? * 3", 7))).select(:name, :price).first
+show "lit update", [items.where(price: nil).update(price: Spinoff.lit("coalesce(\"price\", ?) + ?", 40, 2)), items.where(price: 42).count]
+DB.run("CREATE TABLE tags (item INTEGER NOT NULL, tag TEXT NOT NULL, hits INTEGER, UNIQUE (item, tag))")
+tags = DB[:tags]
+show "upsert new", tags.insert_conflict.insert(item: 1, tag: "red", hits: 1)
+show "upsert skip", tags.insert_conflict.insert(item: 1, tag: "red", hits: 9)
+bump = tags.insert_conflict(target: [:item, :tag], update: {hits: Spinoff.lit("\"tags\".\"hits\" + ?", 1)},
+                            update_where: Spinoff.lit("excluded.\"hits\" > ?", 0))
+bump.insert(item: 1, tag: "red", hits: 5)
+bump.insert(item: 1, tag: "red", hits: 0)
+tags.insert_conflict(target: [:item, :tag], update: {hits: Spinoff.excluded(:hits)}).insert(item: 2, tag: "red", hits: 4)
+show "upserts", tags.order(:item).all
 show "delete", items.where(id: [2, 3]).delete
 show "left", items.order(:id).select(:id, :status).all
 show "each", (items.select(:id).each { |row| print row["id"], " " }).table
@@ -59,3 +76,83 @@ begin
 rescue Spinoff::SQLiteError => e
   show "error", e.message
 end
+
+schema = Spinoff::Schema.new(DB)
+schema.create_table(:members) do |t|
+  t.primary_key :id
+  t.integer :telegram_id, unique: true
+  t.string :name, null: false, default: "it's"
+  t.float :ratio, default: 1.5
+end
+schema.create_table(:visits) do |t|
+  t.foreign_key :member_id, :members, null: false, on_delete: :cascade
+  t.string :day, null: false
+  t.foreign_key :ref_id, :members, type: :string
+  t.primary_key [:member_id, :day]
+  t.unique [:day, :ref_id]
+  t.index [:member_id, :day]
+  t.index :day, unique: true, name: "visits_by_day"
+end
+schema.add_column(:members, :score, :integer, null: false, default: 0)
+schema.add_index(:members, :score)
+schema.rename_column(:members, :ratio, :weight)
+show "schema", DB[:sqlite_master].where("name LIKE ? OR name LIKE ?", "members%", "visits%").order(:name).select_map(:sql)
+schema.drop_index(:members, :score)
+schema.drop_table(:visits)
+show "schema left", DB[:sqlite_master].where("name LIKE ? OR name LIKE ?", "members%", "visits%").select_map(:name)
+
+MIGRATIONS = [
+  Spinoff::Migration.new(1) do |s|
+    s.create_table(:notes) do |t|
+      t.primary_key :id
+      t.string :body, null: false
+    end
+  end,
+  Spinoff::Migration.new(3) { |s| s.add_column(:notes, :stars, :integer, null: false, default: 0) },
+  Spinoff::Migration.new(2) { |s| s[:notes].insert(body: "seed") }
+].freeze
+show "migrated", [Spinoff::Migrator.current(DB), Spinoff::Migrator.run(DB, MIGRATIONS, target: 2), Spinoff::Migrator.run(DB, MIGRATIONS)]
+show "rerun", [Spinoff::Migrator.run(DB, MIGRATIONS), DB[:notes].select(:body, :stars).all, DB[:schema_info].all]
+show "ahead?", [Spinoff::Migrator.ahead?(DB, MIGRATIONS), Spinoff::Migrator.ahead?(DB, MIGRATIONS.first(1))]
+begin
+  Spinoff::Migrator.run(DB, MIGRATIONS.first(1))
+rescue Spinoff::MigrationError => e
+  show "refused", e.message
+end
+
+DB.run("CREATE TABLE owners (id INTEGER PRIMARY KEY, name TEXT)")
+DB.run("CREATE TABLE tracks (id INTEGER PRIMARY KEY, owner_id INTEGER, title TEXT, public INTEGER)")
+[["Aya"], ["Ben"]].each { |(name)| DB[:owners].insert(name: name) }
+[[1, "Adagio", 1], [2, "Barre", 1], [2, "Mine", 0], [9, "Orphan", 1]].each do |owner, title, pub|
+  DB[:tracks].insert(owner_id: owner, title: title, public: pub)
+end
+public_tracks = DB[:tracks].join(:owners, id: :owner_id)
+                           .where(Spinoff.qualify(:tracks, :public) => 1)
+                           .order(Spinoff.desc(Spinoff.qualify(:tracks, :id)))
+                           .select(Spinoff.all_columns(:tracks), Spinoff.as(Spinoff.qualify(:owners, :name), :owner))
+show "join sql", public_tracks.sql
+show "join", public_tracks.all
+show "left join", DB[:tracks].left_join(:owners, id: :owner_id).where(Spinoff.qualify(:owners, :id) => nil).select_map(:title)
+
+DB.run("CREATE TABLE plays (user_id INTEGER, term TEXT, day TEXT, at INTEGER)")
+[[1, "plie", "d1", 10], [1, "plie", "d2", 30], [1, "tendu", "d2", 20], [2, "plie", "d3", 5]].each do |u, t, d, a|
+  DB[:plays].insert(user_id: u, term: t, day: d, at: a)
+end
+plays = DB[:plays]
+show "aggregates", [plays.max(:at), plays.min(:at), plays.sum(:at), plays.where(user_id: 9).max(:at)]
+show "group_and_count", plays.where(user_id: 1).group_and_count(:day).order(:day).all
+show "having", plays.where(user_id: 1).group(:term).select(:term, Spinoff.as(Spinoff.function(:min, :at), :first_at))
+                    .having("min(\"at\") >= ?", 15).all
+show "having count", plays.group(:term).having("count(*) > ?", 1).count
+
+backup_path = "#{path}.pre-4"
+File.delete(backup_path) if File.exist?(backup_path)
+with_four = MIGRATIONS + [Spinoff::Migration.new(4) { |s| s.add_column(:notes, :pinned, :integer, null: false, default: 0) }]
+show "backup run", [Spinoff::Migrator.run(DB, with_four, backup: backup_path), Spinoff::Migrator.current(Spinoff.sqlite(backup_path))]
+show "backup unused", [Spinoff::Migrator.run(DB, with_four, backup: "#{path}.unused"), File.exist?("#{path}.unused")]
+begin
+  Spinoff::Migrator.run(DB, with_four + [Spinoff::Migration.new(5) { |s| s.add_column(:notes, :x, :string) }], backup: backup_path)
+rescue Spinoff::MigrationError => e
+  show "backup refused", e.message.sub(path, "DB")
+end
+File.delete(backup_path)

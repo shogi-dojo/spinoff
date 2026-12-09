@@ -1,0 +1,40 @@
+# Getting Started
+
+Spinoff is not a fork or port of Sequel and shares no code with it. Sequel builds its
+SQL generator, query DSL, adapters and models with metaprogramming (string
+`class_eval`, `method_missing`, runtime `extend`, `define_method`) that Spinel refuses
+by design. Spinoff keeps the shape of Sequel's dataset API and writes it in plain Ruby,
+so the same code runs on CRuby and as a native binary.
+
+Add the gem (`gem "spin-off"`) and `require "spinoff"`. A Spinel build finds it through
+`spinel -I <the gem's lib>` (Ruby on Road's `road-build` adds that for you), or with
+`require_relative` to a checkout.
+
+```ruby
+# Gemfile: gem "spin-off"
+require "spinoff"   # or require_relative "spinoff/lib/spinoff" in a Spinel build
+
+DB = Spinoff.sqlite("app.sqlite3")
+DB.run("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, price INTEGER, status TEXT)")
+items = DB[:items]
+
+id = items.insert(name: "Pen", price: 120, status: "active")
+items.where(id: id).first          # {"id" => 1, "name" => "Pen", "price" => 120, "status" => "active"}
+
+items.where(status: "active")
+     .exclude(price: nil)
+     .order(:name, Spinoff.desc(:price))
+     .limit(10)
+     .all
+
+items.where(id: [1, 2, 3]).select(:id, :name).all   # IN
+items.where("price > ? AND price < ?", 100, 500).count
+items.where(id: 2).get(:name)
+items.where(status: "gone").update(status: "archived")   # rows changed
+items.where(id: 2).delete
+items.where(name: "O'Neil").sql    # SELECT * FROM "items" WHERE ("name" = 'O''Neil')
+
+DB.transaction do                  # COMMIT, or ROLLBACK when the block raises
+  items.insert(name: "Pad")
+end
+```

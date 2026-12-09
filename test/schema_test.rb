@@ -1,0 +1,78 @@
+require "minitest/autorun"
+require_relative "../lib/spinoff"
+
+class SchemaTest < Minitest::Test
+  def setup
+    @db = Spinoff.sqlite(":memory:")
+    @schema = Spinoff::Schema.new(@db)
+    @schema.create_table(:users) do |t|
+      t.primary_key :id
+      t.integer :telegram_id, unique: true
+      t.string :name, null: false, default: ""
+    end
+  end
+
+  def one_line(sql) = sql.strip.gsub("\n", " ")
+
+  def sqlite_sql(name) = @db[:sqlite_master].where(name: name).get(:sql)
+
+  def test_create_table_writes_sequel_shaped_sql
+    assert_equal one_line(<<~SQL), sqlite_sql("users")
+      CREATE TABLE "users" ("id" integer NOT NULL PRIMARY KEY AUTOINCREMENT,
+      "telegram_id" integer UNIQUE, "name" varchar(255) DEFAULT ('') NOT NULL)
+    SQL
+  end
+
+  def test_foreign_keys_constraints_and_indexes
+    @schema.create_table(:srs_items) do |t|
+      t.foreign_key :user_id, :users, null: false, on_delete: :cascade
+      t.string :term_id, null: false
+      t.integer :stage, null: false, default: 0
+      t.unique [:user_id, :term_id]
+      t.index [:user_id, :stage]
+      t.index :term_id, unique: true
+    end
+    assert_equal one_line(<<~SQL), sqlite_sql("srs_items")
+      CREATE TABLE "srs_items" ("user_id" integer NOT NULL REFERENCES "users" ON DELETE CASCADE,
+      "term_id" varchar(255) NOT NULL, "stage" integer DEFAULT (0) NOT NULL, UNIQUE ("user_id", "term_id"))
+    SQL
+    assert_equal %(CREATE INDEX "srs_items_user_id_stage_index" ON "srs_items" ("user_id", "stage")),
+                 sqlite_sql("srs_items_user_id_stage_index")
+    assert_match(/\ACREATE UNIQUE INDEX "srs_items_term_id_index"/, sqlite_sql("srs_items_term_id_index"))
+  end
+
+  def test_composite_and_column_primary_keys
+    @schema.create_table(:days) do |t|
+      t.foreign_key :user_id, :users, null: false, on_delete: :cascade
+      t.string :day, null: false
+      t.primary_key [:user_id, :day]
+    end
+    @schema.create_table(:goals) do |t|
+      t.foreign_key :user_id, :users, null: false, on_delete: :cascade, primary_key: true
+      t.string :code, primary_key: false
+    end
+    assert_match(/PRIMARY KEY \("user_id", "day"\)\)\z/, sqlite_sql("days"))
+    assert_match(/"user_id" integer NOT NULL PRIMARY KEY REFERENCES "users" ON DELETE CASCADE/, sqlite_sql("goals"))
+  end
+
+  def test_alter_operations
+    @schema.add_column(:users, :avatar, :string)
+    @schema.add_column(:users, :score, :integer, null: false, default: 0)
+    @schema.rename_column(:users, :avatar, :picture)
+    @schema.add_index(:users, [:name, :score])
+    @db[:users].insert(name: "a")
+    assert_equal({"picture" => nil, "score" => 0}, @db[:users].select(:picture, :score).first)
+    refute_nil sqlite_sql("users_name_score_index")
+    @schema.drop_index(:users, [:name, :score])
+    assert_nil sqlite_sql("users_name_score_index")
+    @schema.drop_column(:users, :picture)
+    @schema.rename_table(:users, :people)
+    assert_equal 1, @db[:people].count
+    @schema.drop_table(:people)
+    assert_nil sqlite_sql("people")
+  end
+
+  def test_unknown_type
+    assert_raises(ArgumentError) { @schema.add_column(:users, :x, :uuid) }
+  end
+end

@@ -232,7 +232,10 @@ else
           self
         end
 
+        # Always TEXT, as the native binding is: the sqlite3 gem binds a binary (ASCII-8BIT)
+        # String, such as a Rack path segment, as a BLOB, which never equals the same text.
         def bind_text(i, value)
+          value = value.dup.force_encoding(Encoding::UTF_8) if value.encoding == Encoding::BINARY
           @st.bind_param(i, value)
           self
         end

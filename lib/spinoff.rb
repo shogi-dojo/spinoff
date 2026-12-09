@@ -21,6 +21,8 @@
 # Row values are Integer, Float, String or nil, keyed by column name.
 require_relative "spinoff/version"
 require_relative "spinoff/sqlite"
+require_relative "spinoff/schema"
+require_relative "spinoff/migration"
 
 module Spinoff
   # A column in ORDER BY, ascending or descending.
@@ -35,6 +37,34 @@ module Spinoff
     def to_sql = descending ? "#{Spinoff.quote(column)} DESC" : Spinoff.quote(column)
   end
 
+  # An SQL expression used as a value in insert and update, with its own ? binds:
+  #   update(category: Spinoff.lit("coalesce(\"category\", ?)", "barre"))
+  # The SQL text is written in as is, so build it only from code, never from input.
+  class Literal
+    attr_reader :sql, :binds
+
+    def initialize(sql, binds)
+      @sql = sql
+      @binds = binds
+    end
+  end
+
+  def self.lit(sql, *binds) = Literal.new(sql, binds)
+
+  # The value an upsert tried to insert into column, for insert_conflict(update:).
+  def self.excluded(column) = Literal.new("excluded.#{quote(column)}", [])
+
+  # What insert does when a row hits a unique constraint: nothing, or update.
+  class Conflict
+    attr_reader :target, :update, :update_where
+
+    def initialize(target, update, update_where)
+      @target = target
+      @update = update
+      @update_where = update_where
+    end
+  end
+
   # A Database on a new Spinoff::SQLite connection to path.
   def self.sqlite(path) = Database.new(SQLite.new(path))
 
@@ -43,8 +73,36 @@ module Spinoff
 
   # "name" with embedded double quotes doubled.
   def self.quote(name)
+    return name.sql if name.is_a?(Identifier)
     "\"#{name.to_s.gsub("\"", "\"\"")}\""
   end
+
+  # A column name already written as SQL: a qualified column, an alias or table.*.
+  # Accepted wherever a column name is (select, order, where Hash keys, join conditions).
+  class Identifier
+    attr_reader :sql
+
+    def initialize(sql)
+      @sql = sql
+    end
+  end
+
+  # "table"."column"
+  def self.qualify(table, column) = Identifier.new("#{quote(table)}.#{quote(column)}")
+
+  # "table".*
+  def self.all_columns(table) = Identifier.new("#{quote(table)}.*")
+
+  # An SQL function over columns, for select, order and having:
+  #   Spinoff.function(:count, :video_id), Spinoff.function(:min, :reviewed_at)
+  #   Spinoff.function(:count) is count(*).
+  def self.function(name, *columns)
+    args = columns.empty? ? "*" : columns.map { |c| quote(c) }.join(", ")
+    Identifier.new("#{name}(#{args})")
+  end
+
+  # column AS "name", for select.
+  def self.as(column, name) = Identifier.new("#{quote(column)} AS #{quote(name)}")
 
   # A value as an SQL literal, for Dataset#sql and logs. Queries themselves bind values.
   def self.literal(value)
@@ -146,8 +204,15 @@ module Spinoff
   class Dataset
     attr_reader :table
 
-    def initialize(db, table, columns = [], conditions = [], binds = [], orders = [], limit = nil, offset = nil)
+    def initialize(db, table, columns = [], conditions = [], binds = [], orders = [], limit = nil, offset = nil,
+                   conflict = nil, joins = [], last_table = nil, groups = [], having = [], having_binds = [])
       @db = db
+      @groups = groups
+      @having = having
+      @having_binds = having_binds
+      @conflict = conflict
+      @joins = joins
+      @last_table = last_table || table
       @table = table
       @columns = columns
       @conditions = conditions
@@ -158,6 +223,7 @@ module Spinoff
     end
 
     # where(id: 1, status: "active"), where(id: [1, 2]), where(note: nil),
+    # where(price: 100..200), where(day: from...to), where(price: 100..),
     # where("price > ? AND price < ?", 100, 200)
     def where(conditions = nil, *args)
       return where_sql(conditions, args) if conditions.is_a?(String)
@@ -174,6 +240,16 @@ module Spinoff
       copy(orders: columns.map { |c| c.is_a?(Order) ? c.to_sql : Spinoff.quote(c) })
     end
 
+    # join(:users, id: :user_id) is INNER JOIN "users" ON ("users"."id" = "items"."user_id"):
+    # each key is a column of the joined table, each value a column of the table joined
+    # before it (or the dataset's own). Qualify columns the tables share:
+    #   items.join(:users, id: :user_id).select(Spinoff.all_columns(:items), Spinoff.as(Spinoff.qualify(:users, :name), :owner))
+    def join(table, conditions) = joined("INNER JOIN", table, conditions)
+    def left_join(table, conditions) = joined("LEFT JOIN", table, conditions)
+
+    # reverse_order(:day, :id) is order(Spinoff.desc(:day), Spinoff.desc(:id)).
+    def reverse_order(*columns) = copy(orders: columns.map { |c| Spinoff.desc(c).to_sql })
+
     def limit(count, offset = nil) = copy(limit: count, offset: offset || @offset)
     def offset(count) = copy(offset: count)
 
@@ -184,43 +260,98 @@ module Spinoff
     end
 
     def each(&block)
-      @db.each_row(select_sql, @binds, &block)
+      @db.each_row(select_sql, query_binds, &block)
       self
+    end
+
+    # The block's value for each row, in order.
+    def map
+      values = []
+      each { |row| values << yield(row) }
+      values
+    end
+
+    # The values of one column, in order: select_map(:id) => [1, 2, 3].
+    def select_map(column)
+      key = column.to_s
+      values = []
+      select(column).each { |row| values << row[key] }
+      values
     end
 
     def first
       found = nil
-      @db.each_row(limit(1).select_sql, @binds) { |row| found ||= row }
+      @db.each_row(limit(1).select_sql, query_binds) { |row| found ||= row }
       found
     end
 
-    def count = @db.single_value("SELECT count(*) FROM (#{select_sql})", @binds)
+    def count = @db.single_value("SELECT count(*) FROM (#{select_sql})", query_binds)
 
     # The value of one column in the first row.
-    def get(column) = @db.single_value(select(column).limit(1).select_sql, @binds)
+    def get(column) = @db.single_value(select(column).limit(1).select_sql, query_binds)
 
-    def empty? = @db.single_value("SELECT 1 FROM (#{select_sql}) LIMIT 1", @binds).nil?
+    # Aggregates over the rows this dataset selects: nil when there are none.
+    def max(column) = aggregate("max", column)
+    def min(column) = aggregate("min", column)
+    def sum(column) = aggregate("sum", column)
 
-    # Inserts one row; returns its rowid.
+    # group(:day) is GROUP BY "day"; having("count(*) > ?", 1) filters the groups.
+    def group(*columns) = copy(groups: columns.map { |c| Spinoff.quote(c) })
+
+    def having(fragment, *args)
+      copy(having: @having + ["(#{fragment})"], having_binds: @having_binds + args)
+    end
+
+    # group_and_count(:day) selects each day and its row count as "count".
+    def group_and_count(*columns)
+      group(*columns).select(*(columns + [Spinoff.as(Spinoff.function(:count), :count)]))
+    end
+
+    def empty? = @db.single_value("SELECT 1 FROM (#{select_sql}) LIMIT 1", query_binds).nil?
+
+    # An upsert for the next insert (SQLite ON CONFLICT):
+    #   insert_conflict                                   # DO NOTHING
+    #   insert_conflict(target: [:user_id, :day], update: {notes: Spinoff.excluded(:notes)})
+    #   insert_conflict(target: [:user_id, :term_id], update: {...},
+    #                   update_where: Spinoff.lit("excluded.\"updated_at\" > \"items\".\"updated_at\""))
+    def insert_conflict(target: [], update: {}, update_where: nil)
+      raise ArgumentError, "insert_conflict(update:) needs a target" if target.empty? && !update.empty?
+      copy(conflict: Conflict.new(target, update, update_where))
+    end
+
+    # Inserts one row; returns its rowid, or nil when an insert_conflict skipped it. After an
+    # upsert that updated instead, SQLite leaves last_insert_rowid as it was: query the row.
     def insert(values)
       columns = values.keys.map { |k| Spinoff.quote(k) }
-      marks = Array.new(values.size, "?").join(", ")
-      @db.write("INSERT INTO #{Spinoff.quote(@table)} (#{columns.join(", ")}) VALUES (#{marks})", values.values)
+      binds = []
+      marks = values.values.map { |v| value_sql(v, binds) }
+      sql = +"INSERT INTO #{Spinoff.quote(@table)} (#{columns.join(", ")}) VALUES (#{marks.join(", ")})"
+      sql << conflict_sql(binds) if @conflict
+      return nil if @db.write(sql, binds).zero?
       @db.last_insert_id
     end
 
     # Updates the rows this dataset selects; returns how many changed.
     def update(values)
-      sets = values.keys.map { |k| "#{Spinoff.quote(k)} = ?" }
-      @db.write("UPDATE #{Spinoff.quote(@table)} SET #{sets.join(", ")}#{where_clause}", values.values + @binds)
+      refuse_joined("update")
+      binds = []
+      sets = values.map { |k, v| "#{Spinoff.quote(k)} = #{value_sql(v, binds)}" }
+      @db.write("UPDATE #{Spinoff.quote(@table)} SET #{sets.join(", ")}#{where_clause}", binds + @binds)
     end
 
     # Deletes the rows this dataset selects; returns how many.
-    def delete = @db.write("DELETE FROM #{Spinoff.quote(@table)}#{where_clause}", @binds)
+    def delete
+      refuse_joined("delete")
+      @db.write("DELETE FROM #{Spinoff.quote(@table)}#{where_clause}", @binds)
+    end
 
     # The SELECT with ? placeholders, as it is prepared.
     def select_sql
-      sql = +"SELECT #{@columns.empty? ? "*" : @columns.join(", ")} FROM #{Spinoff.quote(@table)}#{where_clause}"
+      sql = +"SELECT #{@columns.empty? ? "*" : @columns.join(", ")} FROM #{Spinoff.quote(@table)}"
+      @joins.each { |join| sql << join }
+      sql << where_clause
+      sql << " GROUP BY #{@groups.join(", ")}" unless @groups.empty?
+      sql << " HAVING #{@having.join(" AND ")}" unless @having.empty?
       sql << " ORDER BY #{@orders.join(", ")}" unless @orders.empty?
       sql << " LIMIT #{@limit}" if @limit
       sql << " LIMIT -1" if @offset && !@limit
@@ -231,10 +362,56 @@ module Spinoff
     # The SELECT with its values written in as literals, for reading and logs.
     def sql
       i = -1
-      select_sql.gsub("?") { Spinoff.literal(@binds[i += 1]) }
+      binds = query_binds
+      select_sql.gsub("?") { Spinoff.literal(binds[i += 1]) }
     end
 
     private
+
+    # The binds of the SELECT: WHERE's, then HAVING's.
+    def query_binds = @having_binds.empty? ? @binds : @binds + @having_binds
+
+    def aggregate(function, column)
+      @db.single_value("SELECT #{function}(#{Spinoff.quote(column)}) FROM (#{select_sql})", query_binds)
+    end
+
+    def conflict_sql(binds)
+      conflict = @conflict
+      target = conflict.target.empty? ? "" : " (#{conflict.target.map { |c| Spinoff.quote(c) }.join(", ")})"
+      return " ON CONFLICT#{target} DO NOTHING" if conflict.update.empty?
+      sets = conflict.update.map { |k, v| "#{Spinoff.quote(k)} = #{value_sql(v, binds)}" }
+      sql = +" ON CONFLICT#{target} DO UPDATE SET #{sets.join(", ")}"
+      guard = conflict.update_where
+      if guard
+        sql << " WHERE (#{guard.sql})"
+        binds.concat(guard.binds)
+      end
+      sql
+    end
+
+    def joined(kind, table, conditions)
+      on = conditions.map do |column, other|
+        joined_column = column.is_a?(Identifier) ? column.sql : Spinoff.qualify(table, column).sql
+        other_column = other.is_a?(Identifier) ? other.sql : Spinoff.qualify(@last_table, other).sql
+        "#{joined_column} = #{other_column}"
+      end
+      join = " #{kind} #{Spinoff.quote(table)} ON (#{on.join(" AND ")})"
+      copy(joins: @joins + [join], last_table: table.to_s)
+    end
+
+    def refuse_joined(action)
+      raise ArgumentError, "#{action} on a joined dataset is not supported by SQLite" unless @joins.empty?
+    end
+
+    # "?" with value added to binds, or a Literal's SQL with its binds.
+    def value_sql(value, binds)
+      unless value.is_a?(Literal)
+        binds << value
+        return "?"
+      end
+      binds.concat(value.binds)
+      "(#{value.sql})"
+    end
 
     def where_clause = @conditions.empty? ? "" : " WHERE #{@conditions.join(" AND ")}"
 
@@ -252,6 +429,8 @@ module Spinoff
         when Array
           parts << "#{name} IN (#{Array.new(value.size, "?").join(", ")})"
           binds.concat(value)
+        when Range
+          range_condition(name, value, parts, binds)
         else
           parts << "#{name} = ?"
           binds << value
@@ -262,8 +441,33 @@ module Spinoff
       copy(conditions: @conditions + [clause], binds: @binds + binds)
     end
 
-    def copy(columns: @columns, conditions: @conditions, binds: @binds, orders: @orders, limit: @limit, offset: @offset)
-      Dataset.new(@db, @table, columns, conditions, binds, orders, limit, offset)
+    # a..b is BETWEEN, a...b is >= and <, and an open end drops that bound.
+    def range_condition(name, range, parts, binds)
+      low = range.begin
+      high = range.end
+      bounds = []
+      if !low.nil? && !high.nil? && !range.exclude_end?
+        parts << "#{name} BETWEEN ? AND ?"
+        binds << low
+        binds << high
+        return
+      end
+      unless low.nil?
+        bounds << "#{name} >= ?"
+        binds << low
+      end
+      unless high.nil?
+        bounds << (range.exclude_end? ? "#{name} < ?" : "#{name} <= ?")
+        binds << high
+      end
+      parts << (bounds.empty? ? "#{name} IS NOT NULL" : bounds.join(" AND "))
+    end
+
+    def copy(columns: @columns, conditions: @conditions, binds: @binds, orders: @orders, limit: @limit, offset: @offset,
+             conflict: @conflict, joins: @joins, last_table: @last_table, groups: @groups, having: @having,
+             having_binds: @having_binds)
+      Dataset.new(@db, @table, columns, conditions, binds, orders, limit, offset, conflict, joins, last_table,
+                  groups, having, having_binds)
     end
   end
 end

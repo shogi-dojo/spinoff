@@ -119,3 +119,17 @@ begin
 rescue Spinoff::MigrationError => e
   show "refused", e.message
 end
+
+DB.run("CREATE TABLE owners (id INTEGER PRIMARY KEY, name TEXT)")
+DB.run("CREATE TABLE tracks (id INTEGER PRIMARY KEY, owner_id INTEGER, title TEXT, public INTEGER)")
+[["Aya"], ["Ben"]].each { |(name)| DB[:owners].insert(name: name) }
+[[1, "Adagio", 1], [2, "Barre", 1], [2, "Mine", 0], [9, "Orphan", 1]].each do |owner, title, pub|
+  DB[:tracks].insert(owner_id: owner, title: title, public: pub)
+end
+public_tracks = DB[:tracks].join(:owners, id: :owner_id)
+                           .where(Spinoff.qualify(:tracks, :public) => 1)
+                           .order(Spinoff.desc(Spinoff.qualify(:tracks, :id)))
+                           .select(Spinoff.all_columns(:tracks), Spinoff.as(Spinoff.qualify(:owners, :name), :owner))
+show "join sql", public_tracks.sql
+show "join", public_tracks.all
+show "left join", DB[:tracks].left_join(:owners, id: :owner_id).where(Spinoff.qualify(:owners, :id) => nil).select_map(:title)

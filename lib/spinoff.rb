@@ -73,8 +73,28 @@ module Spinoff
 
   # "name" with embedded double quotes doubled.
   def self.quote(name)
+    return name.sql if name.is_a?(Identifier)
     "\"#{name.to_s.gsub("\"", "\"\"")}\""
   end
+
+  # A column name already written as SQL: a qualified column, an alias or table.*.
+  # Accepted wherever a column name is (select, order, where Hash keys, join conditions).
+  class Identifier
+    attr_reader :sql
+
+    def initialize(sql)
+      @sql = sql
+    end
+  end
+
+  # "table"."column"
+  def self.qualify(table, column) = Identifier.new("#{quote(table)}.#{quote(column)}")
+
+  # "table".*
+  def self.all_columns(table) = Identifier.new("#{quote(table)}.*")
+
+  # column AS "name", for select.
+  def self.as(column, name) = Identifier.new("#{quote(column)} AS #{quote(name)}")
 
   # A value as an SQL literal, for Dataset#sql and logs. Queries themselves bind values.
   def self.literal(value)
@@ -177,9 +197,11 @@ module Spinoff
     attr_reader :table
 
     def initialize(db, table, columns = [], conditions = [], binds = [], orders = [], limit = nil, offset = nil,
-                   conflict = nil)
+                   conflict = nil, joins = [], last_table = nil)
       @db = db
       @conflict = conflict
+      @joins = joins
+      @last_table = last_table || table
       @table = table
       @columns = columns
       @conditions = conditions
@@ -206,6 +228,13 @@ module Spinoff
     def order(*columns)
       copy(orders: columns.map { |c| c.is_a?(Order) ? c.to_sql : Spinoff.quote(c) })
     end
+
+    # join(:users, id: :user_id) is INNER JOIN "users" ON ("users"."id" = "items"."user_id"):
+    # each key is a column of the joined table, each value a column of the table joined
+    # before it (or the dataset's own). Qualify columns the tables share:
+    #   items.join(:users, id: :user_id).select(Spinoff.all_columns(:items), Spinoff.as(Spinoff.qualify(:users, :name), :owner))
+    def join(table, conditions) = joined("INNER JOIN", table, conditions)
+    def left_join(table, conditions) = joined("LEFT JOIN", table, conditions)
 
     # reverse_order(:day, :id) is order(Spinoff.desc(:day), Spinoff.desc(:id)).
     def reverse_order(*columns) = copy(orders: columns.map { |c| Spinoff.desc(c).to_sql })
@@ -276,17 +305,23 @@ module Spinoff
 
     # Updates the rows this dataset selects; returns how many changed.
     def update(values)
+      refuse_joined("update")
       binds = []
       sets = values.map { |k, v| "#{Spinoff.quote(k)} = #{value_sql(v, binds)}" }
       @db.write("UPDATE #{Spinoff.quote(@table)} SET #{sets.join(", ")}#{where_clause}", binds + @binds)
     end
 
     # Deletes the rows this dataset selects; returns how many.
-    def delete = @db.write("DELETE FROM #{Spinoff.quote(@table)}#{where_clause}", @binds)
+    def delete
+      refuse_joined("delete")
+      @db.write("DELETE FROM #{Spinoff.quote(@table)}#{where_clause}", @binds)
+    end
 
     # The SELECT with ? placeholders, as it is prepared.
     def select_sql
-      sql = +"SELECT #{@columns.empty? ? "*" : @columns.join(", ")} FROM #{Spinoff.quote(@table)}#{where_clause}"
+      sql = +"SELECT #{@columns.empty? ? "*" : @columns.join(", ")} FROM #{Spinoff.quote(@table)}"
+      @joins.each { |join| sql << join }
+      sql << where_clause
       sql << " ORDER BY #{@orders.join(", ")}" unless @orders.empty?
       sql << " LIMIT #{@limit}" if @limit
       sql << " LIMIT -1" if @offset && !@limit
@@ -314,6 +349,20 @@ module Spinoff
         binds.concat(guard.binds)
       end
       sql
+    end
+
+    def joined(kind, table, conditions)
+      on = conditions.map do |column, other|
+        joined_column = column.is_a?(Identifier) ? column.sql : Spinoff.qualify(table, column).sql
+        other_column = other.is_a?(Identifier) ? other.sql : Spinoff.qualify(@last_table, other).sql
+        "#{joined_column} = #{other_column}"
+      end
+      join = " #{kind} #{Spinoff.quote(table)} ON (#{on.join(" AND ")})"
+      copy(joins: @joins + [join], last_table: table.to_s)
+    end
+
+    def refuse_joined(action)
+      raise ArgumentError, "#{action} on a joined dataset is not supported by SQLite" unless @joins.empty?
     end
 
     # "?" with value added to binds, or a Literal's SQL with its binds.
@@ -377,8 +426,8 @@ module Spinoff
     end
 
     def copy(columns: @columns, conditions: @conditions, binds: @binds, orders: @orders, limit: @limit, offset: @offset,
-             conflict: @conflict)
-      Dataset.new(@db, @table, columns, conditions, binds, orders, limit, offset, conflict)
+             conflict: @conflict, joins: @joins, last_table: @last_table)
+      Dataset.new(@db, @table, columns, conditions, binds, orders, limit, offset, conflict, joins, last_table)
     end
   end
 end

@@ -4,6 +4,18 @@ Spinoff follows [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+- `where`/`exclude` with Ranges: `a..b` is BETWEEN, `a...b` is `>=` and `<`, open ends drop a bound.
+- `reverse_order`, `map`, `select_map`.
+- `Spinoff.lit(sql, *binds)` as a value in `insert` and `update`.
+- Upserts: `insert_conflict` (DO NOTHING) and `insert_conflict(target:, update:, update_where:)`
+  with `Spinoff.excluded(:col)`; `insert` returns nil when the conflict skipped the row.
+- `join`, `left_join`, `Spinoff.qualify`, `Spinoff.all_columns`, `Spinoff.as`. `update` and
+  `delete` refuse joined datasets.
+- `Spinoff::Schema` (`create_table` with a `|t|` builder, `add_column`, `drop_column`,
+  `rename_column`, `add_index`, `drop_index`, `rename_table`, `drop_table`), writing Sequel's SQLite DDL.
+- `Spinoff::Migration` and `Spinoff::Migrator` (`run`, `current`, `ahead?`), compiled into the
+  app and compatible with databases Sequel migrated.
+
 ## [0.1.0]
 
 - Datasets: `where` (Hash with equality, `IN` and `IS NULL`; SQL fragment with binds),

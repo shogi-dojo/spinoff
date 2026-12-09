@@ -35,6 +35,20 @@ module Spinoff
     def to_sql = descending ? "#{Spinoff.quote(column)} DESC" : Spinoff.quote(column)
   end
 
+  # An SQL expression used as a value in insert and update, with its own ? binds:
+  #   update(category: Spinoff.lit("coalesce(\"category\", ?)", "barre"))
+  # The SQL text is written in as is, so build it only from code, never from input.
+  class Literal
+    attr_reader :sql, :binds
+
+    def initialize(sql, binds)
+      @sql = sql
+      @binds = binds
+    end
+  end
+
+  def self.lit(sql, *binds) = Literal.new(sql, binds)
+
   # A Database on a new Spinoff::SQLite connection to path.
   def self.sqlite(path) = Database.new(SQLite.new(path))
 
@@ -223,15 +237,17 @@ module Spinoff
     # Inserts one row; returns its rowid.
     def insert(values)
       columns = values.keys.map { |k| Spinoff.quote(k) }
-      marks = Array.new(values.size, "?").join(", ")
-      @db.write("INSERT INTO #{Spinoff.quote(@table)} (#{columns.join(", ")}) VALUES (#{marks})", values.values)
+      binds = []
+      marks = values.values.map { |v| value_sql(v, binds) }
+      @db.write("INSERT INTO #{Spinoff.quote(@table)} (#{columns.join(", ")}) VALUES (#{marks.join(", ")})", binds)
       @db.last_insert_id
     end
 
     # Updates the rows this dataset selects; returns how many changed.
     def update(values)
-      sets = values.keys.map { |k| "#{Spinoff.quote(k)} = ?" }
-      @db.write("UPDATE #{Spinoff.quote(@table)} SET #{sets.join(", ")}#{where_clause}", values.values + @binds)
+      binds = []
+      sets = values.map { |k, v| "#{Spinoff.quote(k)} = #{value_sql(v, binds)}" }
+      @db.write("UPDATE #{Spinoff.quote(@table)} SET #{sets.join(", ")}#{where_clause}", binds + @binds)
     end
 
     # Deletes the rows this dataset selects; returns how many.
@@ -254,6 +270,16 @@ module Spinoff
     end
 
     private
+
+    # "?" with value added to binds, or a Literal's SQL with its binds.
+    def value_sql(value, binds)
+      unless value.is_a?(Literal)
+        binds << value
+        return "?"
+      end
+      binds.concat(value.binds)
+      "(#{value.sql})"
+    end
 
     def where_clause = @conditions.empty? ? "" : " WHERE #{@conditions.join(" AND ")}"
 

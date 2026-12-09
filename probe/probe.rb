@@ -44,6 +44,8 @@ show "sql", items.where(name: "Book's end", id: [1, 2]).exclude(price: nil).orde
 show "select_sql", items.where(status: "active").where("price > ?", 10).select_sql
 show "update", items.where(status: "active").update(status: "sold", price: 5)
 show "after update", items.where(status: "sold").select(:id, :price).order(:id).all
+show "lit insert", items.where(id: items.insert(name: Spinoff.lit("upper(?)", "lit"), price: Spinoff.lit("? * 3", 7))).select(:name, :price).first
+show "lit update", [items.where(price: nil).update(price: Spinoff.lit("coalesce(\"price\", ?) + ?", 40, 2)), items.where(price: 42).count]
 show "delete", items.where(id: [2, 3]).delete
 show "left", items.order(:id).select(:id, :status).all
 show "each", (items.select(:id).each { |row| print row["id"], " " }).table

@@ -81,6 +81,14 @@ class SpinoffTest < Minitest::Test
     assert_equal [], @items.where(id: 99).select_map(:name)
   end
 
+  def test_literal_values_in_insert_and_update
+    id = @items.insert(name: Spinoff.lit("upper(?)", "pen"), price: Spinoff.lit("? * 2", 50))
+    assert_equal({"name" => "PEN", "price" => 100}, @items.where(id: id).select(:name, :price).first)
+    @items.where(id: [1, 2]).update(price: Spinoff.lit("coalesce(\"price\", ?) + ?", 0, 1), status: "x")
+    assert_equal [121, 1], @items.where(id: [1, 2]).order(:id).select_map(:price)
+    assert_equal 2, @items.where(status: "x").count
+  end
+
   private
 
   def ids(dataset) = dataset.order(:id).all.map { |r| r["id"] }

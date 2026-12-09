@@ -134,9 +134,9 @@ module Spinoff
 
     def value_at(st, i)
       case st.column_type(i)
-      when COLUMN_INTEGER then st.int(i)
-      when COLUMN_FLOAT then st.float(i)
-      when COLUMN_NULL then nil
+      when SQLite::INTEGER then st.int(i)
+      when SQLite::FLOAT then st.float(i)
+      when SQLite::NULL then nil
       else st.text(i)
       end
     end

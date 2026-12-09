@@ -70,9 +70,7 @@ bundle exec rake test                               # CRuby
 SPINEL_ROOT=/path/to/spinel bin/probe               # CRuby and native output must match
 ```
 
-Verified with Spinel `300660eb1` and master `b0c011c47`. On `300660eb1`, a `when X`
-miscompiles when another namespace also defines a constant `X`, so Spinoff's column
-constants are prefixed (`Spinoff::COLUMN_INTEGER`). That is fixed on Spinel master.
+Verified with Spinel master `b0c011c47` (and `300660eb1`).
 
 Spinoff grew out of [Ruby on Road](https://github.com/shogi-dojo/ruby-on-road), whose
 `docs/sequel-on-spinel.md` records why porting Sequel itself is not practical.

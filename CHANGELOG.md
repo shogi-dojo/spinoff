@@ -11,4 +11,4 @@ Spinoff follows [Semantic Versioning](https://semver.org).
   `each`, `count`, `get`, `empty?`, `insert`, `update`, `delete`, `sql`.
 - `Database#transaction`, `#run`, prepared statements cached per SQL text.
 - `Spinoff::SQLite`: libsqlite3 through Spinel's FFI natively, the sqlite3 gem on CRuby.
-- Verified with Spinel `300660eb1` and master `b0c011c47`.
+- Verified with Spinel master `b0c011c47`.

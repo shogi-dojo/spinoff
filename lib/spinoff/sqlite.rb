@@ -11,7 +11,7 @@
 #   db.last_insert_id; db.changes; st.close; db.close
 #
 # For rows of unknown shape: st.column_count, st.column_name(i) and st.column_type(i)
-# (Spinoff::COLUMN_INTEGER, _FLOAT, _TEXT, _BLOB or _NULL), then st.int, st.float or st.text;
+# (INTEGER, FLOAT, TEXT, BLOB or NULL below), then st.int, st.float or st.text;
 # bind_float and bind_null bind the other value kinds.
 #
 # Reset a statement once you have read what you need (or step it until it returns
@@ -30,12 +30,14 @@ module Spinoff
   class SQLiteError < StandardError
   end
 
-  # Column types, as sqlite3_column_type numbers them.
-  COLUMN_INTEGER = 1
-  COLUMN_FLOAT = 2
-  COLUMN_TEXT = 3
-  COLUMN_BLOB = 4
-  COLUMN_NULL = 5
+  class SQLite
+    # Column types, as sqlite3_column_type numbers them.
+    INTEGER = 1
+    FLOAT = 2
+    TEXT = 3
+    BLOB = 4
+    NULL = 5
+  end
 end
 
 if RUBY_ENGINE == "spinel"
@@ -251,10 +253,10 @@ else
         # The type of the value in the current row, as SQLite reports it.
         def column_type(i)
           case @row[i]
-          when Integer then COLUMN_INTEGER
-          when Float then COLUMN_FLOAT
-          when nil then COLUMN_NULL
-          else @row[i].encoding == Encoding::BINARY ? COLUMN_BLOB : COLUMN_TEXT
+          when Integer then INTEGER
+          when Float then FLOAT
+          when nil then NULL
+          else @row[i].encoding == Encoding::BINARY ? BLOB : TEXT
           end
         end
 

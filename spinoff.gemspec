@@ -1,0 +1,16 @@
+require_relative "lib/spinoff/version"
+
+Gem::Specification.new do |s|
+  s.name = "spinoff"
+  s.version = Spinoff::VERSION
+  s.summary = "Sequel-influenced SQLite datasets in Ruby that Spinel compiles natively"
+  s.description = "Immutable, chainable datasets (where, exclude, select, order, limit, insert, " \
+                  "update, delete, transactions) over prepared SQLite statements, written without " \
+                  "metaprogramming so the same code runs on CRuby and as a Spinel native binary."
+  s.authors = ["Spinoff contributors"]
+  s.license = "MIT"
+  s.homepage = "https://github.com/shogi-dojo/spinoff"
+  s.files = Dir["lib/**/*.rb"] + ["README.md", "LICENSE", "CHANGELOG.md"]
+  s.required_ruby_version = ">= 3.3"
+  s.add_dependency "sqlite3", ">= 2.0" # CRuby only; native builds call libsqlite3 directly
+end

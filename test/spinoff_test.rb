@@ -1,0 +1,65 @@
+require "minitest/autorun"
+require_relative "../lib/spinoff"
+
+class SpinoffTest < Minitest::Test
+  def setup
+    @db = Spinoff.sqlite(":memory:")
+    @db.run("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, price INTEGER, weight REAL, status TEXT)")
+    @items = @db[:items]
+    @items.insert(name: "Pen", price: 120, weight: 0.5, status: "active")
+    @items.insert(name: "Pad", price: nil, weight: 1.0, status: "gone")
+    @items.insert(name: "Ink", price: 300, weight: nil, status: "active")
+  end
+
+  def test_rows_keep_sqlite_types
+    assert_equal({"id" => 1, "name" => "Pen", "price" => 120, "weight" => 0.5, "status" => "active"}, @items.where(id: 1).first)
+    assert_nil @items.where(id: 9).first
+  end
+
+  def test_where_forms
+    assert_equal [1, 3], @items.where(status: "active").order(:id).all.map { |r| r["id"] }
+    assert_equal [2], @items.where(price: nil).all.map { |r| r["id"] }
+    assert_equal [1, 2], @items.where(id: [1, 2, 99]).order(:id).all.map { |r| r["id"] }
+    assert_equal [3], @items.where("price > ?", 200).all.map { |r| r["id"] }
+  end
+
+  def test_exclude_negates_the_whole_hash
+    assert_equal [2, 3], @items.exclude(name: "Pen", status: "active").order(:id).all.map { |r| r["id"] }
+  end
+
+  def test_datasets_are_immutable
+    base = @items.where(status: "active")
+    base.order(Spinoff.desc(:id)).limit(1)
+    assert_equal 2, base.count
+    assert_equal 3, @items.order(Spinoff.desc(:id)).get(:id)
+  end
+
+  def test_limit_offset_and_sql
+    assert_equal [2], @items.order(:id).limit(1, 1).select(:id).all.map { |r| r["id"] }
+    assert_equal %(SELECT "name" FROM "items" WHERE ("name" = 'O''Neil') ORDER BY "id" DESC LIMIT 2),
+                 @items.where(name: "O'Neil").select(:name).order(Spinoff.desc(:id)).limit(2).sql
+  end
+
+  def test_writes
+    assert_equal 2, @items.where(status: "active").update(price: 1)
+    assert_equal [1, 1], @items.where(status: "active").all.map { |r| r["price"] }
+    assert_equal 1, @items.where(id: 2).delete
+    assert_equal 2, @items.count
+    assert @items.where(id: 2).empty?
+  end
+
+  def test_transaction_rolls_back_on_error
+    assert_raises(ArgumentError) do
+      @db.transaction do
+        @items.insert(name: "temp")
+        raise ArgumentError
+      end
+    end
+    assert_equal 3, @items.count
+  end
+
+  def test_sqlite_errors
+    error = assert_raises(Spinoff::SQLiteError) { @items.where("nope = ?", 1).all }
+    assert_equal "no such column: nope", error.message
+  end
+end

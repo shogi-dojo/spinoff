@@ -1,0 +1,14 @@
+#!/bin/bash
+# Runs probe/probe.rb on CRuby, compiles it with Spinel, and requires the native output
+# to equal the CRuby output byte for byte. Needs SPINEL_ROOT (a built Spinel checkout).
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+mkdir -p build
+spinel="${SPINEL_ROOT:?set SPINEL_ROOT to a built Spinel checkout}/bin/spinel"
+"$spinel" --version
+ruby probe/probe.rb build/ruby.db > build/ruby.txt
+"$spinel" --strict-require probe/probe.rb -o build/probe
+build/probe build/native.db > build/native.txt
+diff -u build/ruby.txt build/native.txt
+echo "parity: $(wc -l < build/ruby.txt | tr -d ' ') lines match"

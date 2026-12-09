@@ -1,8 +1,12 @@
 # Changelog
 
-Spinoff follows [Semantic Versioning](https://semver.org).
+Spinoff follows [Semantic Versioning](https://semver.org). The version lives in
+`lib/spinoff/version.rb` as `Spinoff::VERSION`, and each release is tagged `vX.Y.Z`. Before
+1.0.0 a minor release may change the API; from 1.0.0 only a major release may.
 
 ## [Unreleased]
+
+## [0.2.0] - 2026-12-09
 
 - `where`/`exclude` with Ranges: `a..b` is BETWEEN, `a...b` is `>=` and `<`, open ends drop a bound.
 - `reverse_order`, `map`, `select_map`.
@@ -16,7 +20,7 @@ Spinoff follows [Semantic Versioning](https://semver.org).
 - `Spinoff::Migration` and `Spinoff::Migrator` (`run`, `current`, `ahead?`), compiled into the
   app and compatible with databases Sequel migrated.
 
-## [0.1.0]
+## [0.1.0] - 2026-12-09
 
 - Datasets: `where` (Hash with equality, `IN` and `IS NULL`; SQL fragment with binds),
   `exclude`, `select`, `order` with `Spinoff.desc`, `limit`, `offset`, `first`, `all`,

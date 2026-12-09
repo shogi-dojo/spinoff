@@ -108,6 +108,14 @@ Verified with Spinel master `b0c011c47` (and `300660eb1`).
 Spinoff grew out of [Ruby on Road](https://github.com/shogi-dojo/ruby-on-road), whose
 `docs/sequel-on-spinel.md` records why porting Sequel itself is not practical.
 
+## Versioning
+
+Spinoff follows [Semantic Versioning](https://semver.org). `Spinoff::VERSION` is the
+current version and [CHANGELOG.md](CHANGELOG.md) records each release. To release, move
+the Unreleased entries under a new dated `## [X.Y.Z] - YYYY-MM-DD` heading, set
+`Spinoff::VERSION` to match (`rake test` fails when they disagree), and tag the merged
+commit `vX.Y.Z`. Apps pin a tag, never a branch.
+
 ## License
 
 MIT, as Sequel is. See [LICENSE](LICENSE).

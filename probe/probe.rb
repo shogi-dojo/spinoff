@@ -46,6 +46,16 @@ show "update", items.where(status: "active").update(status: "sold", price: 5)
 show "after update", items.where(status: "sold").select(:id, :price).order(:id).all
 show "lit insert", items.where(id: items.insert(name: Spinoff.lit("upper(?)", "lit"), price: Spinoff.lit("? * 3", 7))).select(:name, :price).first
 show "lit update", [items.where(price: nil).update(price: Spinoff.lit("coalesce(\"price\", ?) + ?", 40, 2)), items.where(price: 42).count]
+DB.run("CREATE TABLE tags (item INTEGER NOT NULL, tag TEXT NOT NULL, hits INTEGER, UNIQUE (item, tag))")
+tags = DB[:tags]
+show "upsert new", tags.insert_conflict.insert(item: 1, tag: "red", hits: 1)
+show "upsert skip", tags.insert_conflict.insert(item: 1, tag: "red", hits: 9)
+bump = tags.insert_conflict(target: [:item, :tag], update: {hits: Spinoff.lit("\"tags\".\"hits\" + ?", 1)},
+                            update_where: Spinoff.lit("excluded.\"hits\" > ?", 0))
+bump.insert(item: 1, tag: "red", hits: 5)
+bump.insert(item: 1, tag: "red", hits: 0)
+tags.insert_conflict(target: [:item, :tag], update: {hits: Spinoff.excluded(:hits)}).insert(item: 2, tag: "red", hits: 4)
+show "upserts", tags.order(:item).all
 show "delete", items.where(id: [2, 3]).delete
 show "left", items.order(:id).select(:id, :status).all
 show "each", (items.select(:id).each { |row| print row["id"], " " }).table

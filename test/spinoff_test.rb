@@ -89,6 +89,26 @@ class SpinoffTest < Minitest::Test
     assert_equal 2, @items.where(status: "x").count
   end
 
+  def test_insert_conflict_do_nothing
+    @db.run("CREATE UNIQUE INDEX items_name ON items (name)")
+    assert_nil @items.insert_conflict.insert(name: "Pen", price: 1)
+    assert_equal 4, @items.insert_conflict.insert(name: "Nib", price: 1)
+    assert_equal 120, @items.where(name: "Pen").get(:price)
+    assert_raises(Spinoff::SQLiteError) { @items.insert(name: "Pen") }
+  end
+
+  def test_insert_conflict_update_with_guard
+    @db.run("CREATE UNIQUE INDEX items_name ON items (name)")
+    newer = @items.insert_conflict(target: [:name], update: {price: Spinoff.excluded(:price), status: "upd"},
+                                   update_where: Spinoff.lit("excluded.\"price\" > coalesce(\"items\".\"price\", ?)", 0))
+    newer.insert(name: "Pen", price: 500, status: "new")
+    newer.insert(name: "Ink", price: 1, status: "new") # guard fails: 1 < 300
+    newer.insert(name: "Cap", price: 7, status: "new")
+    assert_equal [[500, "upd"], [300, "active"], [7, "new"]],
+                 %w[Pen Ink Cap].map { |n| r = @items.where(name: n).first; [r["price"], r["status"]] }
+    assert_raises(ArgumentError) { @items.insert_conflict(update: {price: 1}) }
+  end
+
   private
 
   def ids(dataset) = dataset.order(:id).all.map { |r| r["id"] }

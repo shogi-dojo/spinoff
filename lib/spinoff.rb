@@ -49,6 +49,20 @@ module Spinoff
 
   def self.lit(sql, *binds) = Literal.new(sql, binds)
 
+  # The value an upsert tried to insert into column, for insert_conflict(update:).
+  def self.excluded(column) = Literal.new("excluded.#{quote(column)}", [])
+
+  # What insert does when a row hits a unique constraint: nothing, or update.
+  class Conflict
+    attr_reader :target, :update, :update_where
+
+    def initialize(target, update, update_where)
+      @target = target
+      @update = update
+      @update_where = update_where
+    end
+  end
+
   # A Database on a new Spinoff::SQLite connection to path.
   def self.sqlite(path) = Database.new(SQLite.new(path))
 
@@ -160,8 +174,10 @@ module Spinoff
   class Dataset
     attr_reader :table
 
-    def initialize(db, table, columns = [], conditions = [], binds = [], orders = [], limit = nil, offset = nil)
+    def initialize(db, table, columns = [], conditions = [], binds = [], orders = [], limit = nil, offset = nil,
+                   conflict = nil)
       @db = db
+      @conflict = conflict
       @table = table
       @columns = columns
       @conditions = conditions
@@ -234,12 +250,25 @@ module Spinoff
 
     def empty? = @db.single_value("SELECT 1 FROM (#{select_sql}) LIMIT 1", @binds).nil?
 
-    # Inserts one row; returns its rowid.
+    # An upsert for the next insert (SQLite ON CONFLICT):
+    #   insert_conflict                                   # DO NOTHING
+    #   insert_conflict(target: [:user_id, :day], update: {notes: Spinoff.excluded(:notes)})
+    #   insert_conflict(target: [:user_id, :term_id], update: {...},
+    #                   update_where: Spinoff.lit("excluded.\"updated_at\" > \"items\".\"updated_at\""))
+    def insert_conflict(target: [], update: {}, update_where: nil)
+      raise ArgumentError, "insert_conflict(update:) needs a target" if target.empty? && !update.empty?
+      copy(conflict: Conflict.new(target, update, update_where))
+    end
+
+    # Inserts one row; returns its rowid, or nil when an insert_conflict skipped it. After an
+    # upsert that updated instead, SQLite leaves last_insert_rowid as it was: query the row.
     def insert(values)
       columns = values.keys.map { |k| Spinoff.quote(k) }
       binds = []
       marks = values.values.map { |v| value_sql(v, binds) }
-      @db.write("INSERT INTO #{Spinoff.quote(@table)} (#{columns.join(", ")}) VALUES (#{marks.join(", ")})", binds)
+      sql = +"INSERT INTO #{Spinoff.quote(@table)} (#{columns.join(", ")}) VALUES (#{marks.join(", ")})"
+      sql << conflict_sql(binds) if @conflict
+      return nil if @db.write(sql, binds).zero?
       @db.last_insert_id
     end
 
@@ -270,6 +299,20 @@ module Spinoff
     end
 
     private
+
+    def conflict_sql(binds)
+      conflict = @conflict
+      target = conflict.target.empty? ? "" : " (#{conflict.target.map { |c| Spinoff.quote(c) }.join(", ")})"
+      return " ON CONFLICT#{target} DO NOTHING" if conflict.update.empty?
+      sets = conflict.update.map { |k, v| "#{Spinoff.quote(k)} = #{value_sql(v, binds)}" }
+      sql = +" ON CONFLICT#{target} DO UPDATE SET #{sets.join(", ")}"
+      guard = conflict.update_where
+      if guard
+        sql << " WHERE (#{guard.sql})"
+        binds.concat(guard.binds)
+      end
+      sql
+    end
 
     # "?" with value added to binds, or a Literal's SQL with its binds.
     def value_sql(value, binds)
@@ -331,8 +374,9 @@ module Spinoff
       parts << (bounds.empty? ? "#{name} IS NOT NULL" : bounds.join(" AND "))
     end
 
-    def copy(columns: @columns, conditions: @conditions, binds: @binds, orders: @orders, limit: @limit, offset: @offset)
-      Dataset.new(@db, @table, columns, conditions, binds, orders, limit, offset)
+    def copy(columns: @columns, conditions: @conditions, binds: @binds, orders: @orders, limit: @limit, offset: @offset,
+             conflict: @conflict)
+      Dataset.new(@db, @table, columns, conditions, binds, orders, limit, offset, conflict)
     end
   end
 end

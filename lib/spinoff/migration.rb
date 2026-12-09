@@ -55,7 +55,12 @@ module Spinoff
     # Applies, in version order, each migration newer than the database, up to target
     # (default: all). Each runs in its own transaction with its version bump. Returns
     # the version the database is at afterwards.
-    def self.run(db, migrations, target: nil)
+    #
+    # Migrations only go up; the way back is a backup. With backup: a path that does not
+    # exist yet, and at least one migration pending, a consistent copy of the database is
+    # written there first (VACUUM INTO); when a migration then fails, the MigrationError
+    # names that copy, so the operator knows what to restore. Nothing pending, no copy.
+    def self.run(db, migrations, target: nil, backup: nil)
       ordered = migrations.sort_by { |m| m.version }
       check_versions(ordered)
       version = current(db)
@@ -66,17 +71,31 @@ module Spinoff
       if target && target < version
         raise MigrationError, "database is at migration #{version}; migrating down to #{target} is not supported"
       end
+      pending = ordered.select { |m| m.version > version && (target.nil? || m.version <= target) }
+      return version if pending.empty?
+      back_up(db, backup) if backup
       create_schema_info(db)
-      ordered.each do |migration|
-        next if migration.version <= version
-        break if target && migration.version > target
-        db.transaction do
-          migration.apply(Schema.new(db))
-          db[:schema_info].update(version: migration.version)
+      pending.each do |migration|
+        begin
+          db.transaction do
+            migration.apply(Schema.new(db))
+            db[:schema_info].update(version: migration.version)
+          end
+        rescue StandardError => e
+          raise e unless backup
+          raise MigrationError, "migration #{migration.version} failed: #{e.message} (#{e.class}); " \
+                                "the database is at migration #{version}, and its copy from before migrating is #{backup}"
         end
         version = migration.version
       end
       version
+    end
+
+    # A consistent copy of the whole database at path, which must not exist yet.
+    def self.back_up(db, path)
+      raise MigrationError, "backup path already exists: #{path}" if File.exist?(path)
+      db.write("VACUUM INTO ?", [path])
+      nil
     end
 
     def self.check_versions(ordered)

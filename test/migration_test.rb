@@ -1,4 +1,5 @@
 require "minitest/autorun"
+require "tmpdir"
 require_relative "../lib/spinoff"
 
 class MigrationTest < Minitest::Test
@@ -66,6 +67,44 @@ class MigrationTest < Minitest::Test
   def test_rejects_duplicate_versions
     assert_raises(Spinoff::MigrationError) do
       Spinoff::Migrator.run(@db, [Spinoff::Migration.new(1) { |_| nil }, Spinoff::Migration.new(1) { |_| nil }])
+    end
+  end
+
+  def test_backup_is_written_before_pending_migrations_only
+    Dir.mktmpdir do |dir|
+      db = Spinoff.sqlite(File.join(dir, "app.db"))
+      Spinoff::Migrator.run(db, MIGRATIONS, target: 2)
+      backup = File.join(dir, "app.db.pre-3")
+      assert_equal 3, Spinoff::Migrator.run(db, MIGRATIONS, backup: backup)
+      copy = Spinoff.sqlite(backup)
+      assert_equal 2, Spinoff::Migrator.current(copy)          # the copy is from before migrating
+      refute_includes copy[:users].first.keys, "score"
+      unused = File.join(dir, "app.db.pre-4")
+      assert_equal 3, Spinoff::Migrator.run(db, MIGRATIONS, backup: unused)
+      refute File.exist?(unused)                               # nothing pending, no copy
+    end
+  end
+
+  def test_backup_refuses_an_existing_path
+    Dir.mktmpdir do |dir|
+      db = Spinoff.sqlite(File.join(dir, "app.db"))
+      taken = File.join(dir, "taken")
+      File.write(taken, "x")
+      error = assert_raises(Spinoff::MigrationError) { Spinoff::Migrator.run(db, MIGRATIONS, backup: taken) }
+      assert_match(/already exists/, error.message)
+      assert_equal 0, Spinoff::Migrator.current(db)
+    end
+  end
+
+  def test_a_failed_migration_names_the_backup
+    Dir.mktmpdir do |dir|
+      db = Spinoff.sqlite(File.join(dir, "app.db"))
+      Spinoff::Migrator.run(db, MIGRATIONS)
+      broken = MIGRATIONS + [Spinoff::Migration.new(4) { |schema| schema.run("NOT SQL") }]
+      backup = File.join(dir, "app.db.pre-4")
+      error = assert_raises(Spinoff::MigrationError) { Spinoff::Migrator.run(db, broken, backup: backup) }
+      assert_match(/migration 4 failed: .*the database is at migration 3, and its copy from before migrating is #{Regexp.escape(backup)}/, error.message)
+      assert_equal 3, Spinoff::Migrator.current(Spinoff.sqlite(backup))
     end
   end
 end

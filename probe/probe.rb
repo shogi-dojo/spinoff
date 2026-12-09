@@ -144,3 +144,15 @@ show "group_and_count", plays.where(user_id: 1).group_and_count(:day).order(:day
 show "having", plays.where(user_id: 1).group(:term).select(:term, Spinoff.as(Spinoff.function(:min, :at), :first_at))
                     .having("min(\"at\") >= ?", 15).all
 show "having count", plays.group(:term).having("count(*) > ?", 1).count
+
+backup_path = "#{path}.pre-4"
+File.delete(backup_path) if File.exist?(backup_path)
+with_four = MIGRATIONS + [Spinoff::Migration.new(4) { |s| s.add_column(:notes, :pinned, :integer, null: false, default: 0) }]
+show "backup run", [Spinoff::Migrator.run(DB, with_four, backup: backup_path), Spinoff::Migrator.current(Spinoff.sqlite(backup_path))]
+show "backup unused", [Spinoff::Migrator.run(DB, with_four, backup: "#{path}.unused"), File.exist?("#{path}.unused")]
+begin
+  Spinoff::Migrator.run(DB, with_four + [Spinoff::Migration.new(5) { |s| s.add_column(:notes, :x, :string) }], backup: backup_path)
+rescue Spinoff::MigrationError => e
+  show "backup refused", e.message.sub(path, "DB")
+end
+File.delete(backup_path)

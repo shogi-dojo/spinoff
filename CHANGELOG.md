@@ -20,6 +20,8 @@ Spinoff follows [Semantic Versioning](https://semver.org). The version lives in
   `delete` refuse joined datasets.
 - `Spinoff::Schema` (`create_table` with a `|t|` builder, `add_column`, `drop_column`,
   `rename_column`, `add_index`, `drop_index`, `rename_table`, `drop_table`), writing Sequel's SQLite DDL.
+- `Migrator.run(..., backup: path)` copies the database with `VACUUM INTO` before the first pending
+  migration and names the copy when a migration fails. Migrations only go up.
 - `Spinoff::Migration` and `Spinoff::Migrator` (`run`, `current`, `ahead?`), compiled into the
   app and compatible with databases Sequel migrated.
 

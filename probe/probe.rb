@@ -100,3 +100,22 @@ show "schema", DB[:sqlite_master].where("name LIKE ? OR name LIKE ?", "members%"
 schema.drop_index(:members, :score)
 schema.drop_table(:visits)
 show "schema left", DB[:sqlite_master].where("name LIKE ? OR name LIKE ?", "members%", "visits%").select_map(:name)
+
+MIGRATIONS = [
+  Spinoff::Migration.new(1) do |s|
+    s.create_table(:notes) do |t|
+      t.primary_key :id
+      t.string :body, null: false
+    end
+  end,
+  Spinoff::Migration.new(3) { |s| s.add_column(:notes, :stars, :integer, null: false, default: 0) },
+  Spinoff::Migration.new(2) { |s| s[:notes].insert(body: "seed") }
+].freeze
+show "migrated", [Spinoff::Migrator.current(DB), Spinoff::Migrator.run(DB, MIGRATIONS, target: 2), Spinoff::Migrator.run(DB, MIGRATIONS)]
+show "rerun", [Spinoff::Migrator.run(DB, MIGRATIONS), DB[:notes].select(:body, :stars).all, DB[:schema_info].all]
+show "ahead?", [Spinoff::Migrator.ahead?(DB, MIGRATIONS), Spinoff::Migrator.ahead?(DB, MIGRATIONS.first(1))]
+begin
+  Spinoff::Migrator.run(DB, MIGRATIONS.first(1))
+rescue Spinoff::MigrationError => e
+  show "refused", e.message
+end

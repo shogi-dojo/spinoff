@@ -1,0 +1,102 @@
+# frozen_string_literal: true
+
+# Migrations that compile into the app. A native binary has no migration directory to
+# glob or files to load, so the app lists its migrations as literal objects and the same
+# binary migrates its database before it serves:
+#
+#   MIGRATIONS = [
+#     Spinoff::Migration.new(1) do |schema|
+#       schema.create_table(:users) { |t| t.primary_key :id; t.string :name }
+#     end,
+#     Spinoff::Migration.new(2) { |schema| schema.add_column(:users, :avatar, :string) },
+#   ].freeze
+#
+#   Spinoff::Migrator.run(DB, MIGRATIONS)   # => 2
+#
+# The version lives where Sequel's IntegerMigrator keeps it, schema_info.version, so a
+# database first migrated by Sequel carries on: give each Sequel migration file's number
+# to the matching Spinoff migration and only the newer ones run. Migrations only go up.
+module Spinoff
+  class MigrationError < StandardError
+  end
+
+  # One numbered schema change. The block receives a Spinoff::Schema.
+  class Migration
+    attr_reader :version
+
+    def initialize(version, &up)
+      @version = version
+      @up = up
+    end
+
+    def apply(schema)
+      @up.call(schema)
+      nil
+    end
+  end
+
+  module Migrator
+    # The database's schema_info version; 0 when it has none yet.
+    def self.current(db)
+      return 0 if db[:sqlite_master].where(type: "table", name: "schema_info").empty?
+      db[:schema_info].get(:version) || 0
+    end
+
+    def self.latest(migrations)
+      latest = 0
+      migrations.each { |m| latest = m.version if m.version > latest }
+      latest
+    end
+
+    # True when the database was migrated past the newest migration this app knows,
+    # by a newer release: running this one against it would be unsafe.
+    def self.ahead?(db, migrations) = current(db) > latest(migrations)
+
+    # Applies, in version order, each migration newer than the database, up to target
+    # (default: all). Each runs in its own transaction with its version bump. Returns
+    # the version the database is at afterwards.
+    def self.run(db, migrations, target: nil)
+      ordered = migrations.sort_by { |m| m.version }
+      check_versions(ordered)
+      version = current(db)
+      newest = latest(ordered)
+      if version > newest
+        raise MigrationError, "database is at migration #{version}, this app has up to #{newest}"
+      end
+      if target && target < version
+        raise MigrationError, "database is at migration #{version}; migrating down to #{target} is not supported"
+      end
+      create_schema_info(db)
+      ordered.each do |migration|
+        next if migration.version <= version
+        break if target && migration.version > target
+        db.transaction do
+          migration.apply(Schema.new(db))
+          db[:schema_info].update(version: migration.version)
+        end
+        version = migration.version
+      end
+      version
+    end
+
+    def self.check_versions(ordered)
+      previous = 0
+      ordered.each do |migration|
+        if migration.version <= previous
+          raise MigrationError, "migration versions must be positive and unique: #{migration.version}"
+        end
+        previous = migration.version
+      end
+    end
+
+    # Sequel's own table: one row, one integer column.
+    def self.create_schema_info(db)
+      unless db[:sqlite_master].where(type: "table", name: "schema_info").empty?
+        db[:schema_info].insert(version: 0) if db[:schema_info].empty?
+        return
+      end
+      db.run(%(CREATE TABLE "schema_info" ("version" integer DEFAULT (0) NOT NULL)))
+      db[:schema_info].insert(version: 0)
+    end
+  end
+end

@@ -22,6 +22,7 @@
 require_relative "spinoff/version"
 require_relative "spinoff/sqlite"
 require_relative "spinoff/schema"
+require_relative "spinoff/migration"
 
 module Spinoff
   # A column in ORDER BY, ascending or descending.

@@ -8,6 +8,8 @@ Spinoff follows [Semantic Versioning](https://semver.org). The version lives in
 
 ## [0.2.0] - 2026-12-09
 
+- Published as the `spin-off` gem (`require "spinoff"` is unchanged).
+
 - `where`/`exclude` with Ranges: `a..b` is BETWEEN, `a...b` is `>=` and `<`, open ends drop a bound.
 - `reverse_order`, `map`, `select_map`.
 - `Spinoff.lit(sql, *binds)` as a value in `insert` and `update`.

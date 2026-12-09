@@ -11,7 +11,11 @@ SQL generator, query DSL, adapters and models with metaprogramming (string
 by design. Spinoff keeps the shape of Sequel's dataset API and writes it in plain Ruby,
 so the same code runs on CRuby and as a native binary.
 
+The gem is `spin-off` (the name `spinoff` belongs to an unrelated gem); the library is
+`require "spinoff"`:
+
 ```ruby
+# Gemfile: gem "spin-off"
 require "spinoff"   # or require_relative "spinoff/lib/spinoff" in a Spinel build
 
 DB = Spinoff.sqlite("app.sqlite3")

@@ -13,6 +13,7 @@ Spinoff follows [Semantic Versioning](https://semver.org). The version lives in
 - `Spinoff.lit(sql, *binds)` as a value in `insert` and `update`.
 - Upserts: `insert_conflict` (DO NOTHING) and `insert_conflict(target:, update:, update_where:)`
   with `Spinoff.excluded(:col)`; `insert` returns nil when the conflict skipped the row.
+- `max`, `min`, `sum`, `group`, `having`, `group_and_count` and `Spinoff.function(:count, :col)`.
 - `join`, `left_join`, `Spinoff.qualify`, `Spinoff.all_columns`, `Spinoff.as`. `update` and
   `delete` refuse joined datasets.
 - `Spinoff::Schema` (`create_table` with a `|t|` builder, `add_column`, `drop_column`,

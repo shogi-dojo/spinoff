@@ -52,6 +52,8 @@ end
 | `Sequel.lit`, `Sequel.function(:coalesce, …)` as a value | `Spinoff.lit("coalesce(\"category\", ?)", value)` |
 | `insert_conflict(target:, update:, update_where:)` | Same; `Spinoff.excluded(:col)` for `Sequel[:excluded][:col]`, and `update_where:` takes `Spinoff.lit` |
 | `join(:users, id: :user_id)`, `left_join` | Same |
+| `max`, `min`, `sum`, `group`, `group_and_count`, `having { }` | Same, with `having("count(*) > ?", 1)` |
+| `Sequel.function(:min, :at)` in a select | `Spinoff.function(:min, :at)` |
 | `Sequel[:t][:c]`, `Sequel[:t].*`, `.as(:name)` | `Spinoff.qualify(:t, :c)`, `Spinoff.all_columns(:t)`, `Spinoff.as(col, :name)` |
 | `Sequel.migration` files and `Sequel::Migrator` | `Spinoff::Migration.new(n) { \|schema\| … }` in a literal list and `Spinoff::Migrator.run(db, list)`; continues Sequel's `schema_info` |
 | `create_table(:t) { String :name, null: false }` | `create_table(:t) { \|t\| t.string :name, null: false }` (same SQL as Sequel) |

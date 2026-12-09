@@ -133,3 +133,14 @@ public_tracks = DB[:tracks].join(:owners, id: :owner_id)
 show "join sql", public_tracks.sql
 show "join", public_tracks.all
 show "left join", DB[:tracks].left_join(:owners, id: :owner_id).where(Spinoff.qualify(:owners, :id) => nil).select_map(:title)
+
+DB.run("CREATE TABLE plays (user_id INTEGER, term TEXT, day TEXT, at INTEGER)")
+[[1, "plie", "d1", 10], [1, "plie", "d2", 30], [1, "tendu", "d2", 20], [2, "plie", "d3", 5]].each do |u, t, d, a|
+  DB[:plays].insert(user_id: u, term: t, day: d, at: a)
+end
+plays = DB[:plays]
+show "aggregates", [plays.max(:at), plays.min(:at), plays.sum(:at), plays.where(user_id: 9).max(:at)]
+show "group_and_count", plays.where(user_id: 1).group_and_count(:day).order(:day).all
+show "having", plays.where(user_id: 1).group(:term).select(:term, Spinoff.as(Spinoff.function(:min, :at), :first_at))
+                    .having("min(\"at\") >= ?", 15).all
+show "having count", plays.group(:term).having("count(*) > ?", 1).count

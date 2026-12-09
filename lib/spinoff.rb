@@ -93,6 +93,14 @@ module Spinoff
   # "table".*
   def self.all_columns(table) = Identifier.new("#{quote(table)}.*")
 
+  # An SQL function over columns, for select, order and having:
+  #   Spinoff.function(:count, :video_id), Spinoff.function(:min, :reviewed_at)
+  #   Spinoff.function(:count) is count(*).
+  def self.function(name, *columns)
+    args = columns.empty? ? "*" : columns.map { |c| quote(c) }.join(", ")
+    Identifier.new("#{name}(#{args})")
+  end
+
   # column AS "name", for select.
   def self.as(column, name) = Identifier.new("#{quote(column)} AS #{quote(name)}")
 
@@ -197,8 +205,11 @@ module Spinoff
     attr_reader :table
 
     def initialize(db, table, columns = [], conditions = [], binds = [], orders = [], limit = nil, offset = nil,
-                   conflict = nil, joins = [], last_table = nil)
+                   conflict = nil, joins = [], last_table = nil, groups = [], having = [], having_binds = [])
       @db = db
+      @groups = groups
+      @having = having
+      @having_binds = having_binds
       @conflict = conflict
       @joins = joins
       @last_table = last_table || table
@@ -249,7 +260,7 @@ module Spinoff
     end
 
     def each(&block)
-      @db.each_row(select_sql, @binds, &block)
+      @db.each_row(select_sql, query_binds, &block)
       self
     end
 
@@ -270,16 +281,33 @@ module Spinoff
 
     def first
       found = nil
-      @db.each_row(limit(1).select_sql, @binds) { |row| found ||= row }
+      @db.each_row(limit(1).select_sql, query_binds) { |row| found ||= row }
       found
     end
 
-    def count = @db.single_value("SELECT count(*) FROM (#{select_sql})", @binds)
+    def count = @db.single_value("SELECT count(*) FROM (#{select_sql})", query_binds)
 
     # The value of one column in the first row.
-    def get(column) = @db.single_value(select(column).limit(1).select_sql, @binds)
+    def get(column) = @db.single_value(select(column).limit(1).select_sql, query_binds)
 
-    def empty? = @db.single_value("SELECT 1 FROM (#{select_sql}) LIMIT 1", @binds).nil?
+    # Aggregates over the rows this dataset selects: nil when there are none.
+    def max(column) = aggregate("max", column)
+    def min(column) = aggregate("min", column)
+    def sum(column) = aggregate("sum", column)
+
+    # group(:day) is GROUP BY "day"; having("count(*) > ?", 1) filters the groups.
+    def group(*columns) = copy(groups: columns.map { |c| Spinoff.quote(c) })
+
+    def having(fragment, *args)
+      copy(having: @having + ["(#{fragment})"], having_binds: @having_binds + args)
+    end
+
+    # group_and_count(:day) selects each day and its row count as "count".
+    def group_and_count(*columns)
+      group(*columns).select(*(columns + [Spinoff.as(Spinoff.function(:count), :count)]))
+    end
+
+    def empty? = @db.single_value("SELECT 1 FROM (#{select_sql}) LIMIT 1", query_binds).nil?
 
     # An upsert for the next insert (SQLite ON CONFLICT):
     #   insert_conflict                                   # DO NOTHING
@@ -322,6 +350,8 @@ module Spinoff
       sql = +"SELECT #{@columns.empty? ? "*" : @columns.join(", ")} FROM #{Spinoff.quote(@table)}"
       @joins.each { |join| sql << join }
       sql << where_clause
+      sql << " GROUP BY #{@groups.join(", ")}" unless @groups.empty?
+      sql << " HAVING #{@having.join(" AND ")}" unless @having.empty?
       sql << " ORDER BY #{@orders.join(", ")}" unless @orders.empty?
       sql << " LIMIT #{@limit}" if @limit
       sql << " LIMIT -1" if @offset && !@limit
@@ -332,10 +362,18 @@ module Spinoff
     # The SELECT with its values written in as literals, for reading and logs.
     def sql
       i = -1
-      select_sql.gsub("?") { Spinoff.literal(@binds[i += 1]) }
+      binds = query_binds
+      select_sql.gsub("?") { Spinoff.literal(binds[i += 1]) }
     end
 
     private
+
+    # The binds of the SELECT: WHERE's, then HAVING's.
+    def query_binds = @having_binds.empty? ? @binds : @binds + @having_binds
+
+    def aggregate(function, column)
+      @db.single_value("SELECT #{function}(#{Spinoff.quote(column)}) FROM (#{select_sql})", query_binds)
+    end
 
     def conflict_sql(binds)
       conflict = @conflict
@@ -426,8 +464,10 @@ module Spinoff
     end
 
     def copy(columns: @columns, conditions: @conditions, binds: @binds, orders: @orders, limit: @limit, offset: @offset,
-             conflict: @conflict, joins: @joins, last_table: @last_table)
-      Dataset.new(@db, @table, columns, conditions, binds, orders, limit, offset, conflict, joins, last_table)
+             conflict: @conflict, joins: @joins, last_table: @last_table, groups: @groups, having: @having,
+             having_binds: @having_binds)
+      Dataset.new(@db, @table, columns, conditions, binds, orders, limit, offset, conflict, joins, last_table,
+                  groups, having, having_binds)
     end
   end
 end

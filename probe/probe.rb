@@ -28,6 +28,9 @@ show "missing", items.where(id: 99).first
 show "count", items.count
 show "active count", items.where(status: "active").count
 show "IN", items.where(id: [1, 3, 5]).select(:id, :name).all
+show "ranges", [items.where(price: 120..450).order(:id).select_sql, items.where(price: 120..450).count,
+                items.where(price: 120...450).count, items.where(price: 300..).count, items.where(price: ..300).count,
+                items.where(weight: 0.3...1.25).count, items.exclude(price: 0..300).count]
 show "IS NULL", items.where(price: nil).select(:name).all
 show "exclude", items.exclude(status: "gone").exclude(status: nil).order(Spinoff.desc(:price)).select(:name, :price).all
 show "string where", items.where("price > ? AND weight < ?", 200, 1.0).order(:name).select(:name).all

@@ -62,4 +62,19 @@ class SpinoffTest < Minitest::Test
     error = assert_raises(Spinoff::SQLiteError) { @items.where("nope = ?", 1).all }
     assert_equal "no such column: nope", error.message
   end
+
+  def test_where_ranges
+    assert_equal [1, 3], ids(@items.where(price: 100..300))
+    assert_equal [1], ids(@items.where(price: 100...300))
+    assert_equal [3], ids(@items.where(price: 200..))
+    assert_equal [1], ids(@items.where(price: ..200))
+    assert_equal [1], ids(@items.where(price: ...300))
+    assert_equal [3], ids(@items.exclude(price: 0..200)) # NULL price matches neither, as in SQL
+    assert_equal %(SELECT * FROM "items" WHERE ("price" BETWEEN 1 AND 5) AND ("price" >= 1 AND "price" < 5)),
+                 @items.where(price: 1..5).where(price: 1...5).sql
+  end
+
+  private
+
+  def ids(dataset) = dataset.order(:id).all.map { |r| r["id"] }
 end

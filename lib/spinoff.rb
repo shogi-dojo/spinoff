@@ -158,6 +158,7 @@ module Spinoff
     end
 
     # where(id: 1, status: "active"), where(id: [1, 2]), where(note: nil),
+    # where(price: 100..200), where(day: from...to), where(price: 100..),
     # where("price > ? AND price < ?", 100, 200)
     def where(conditions = nil, *args)
       return where_sql(conditions, args) if conditions.is_a?(String)
@@ -252,6 +253,8 @@ module Spinoff
         when Array
           parts << "#{name} IN (#{Array.new(value.size, "?").join(", ")})"
           binds.concat(value)
+        when Range
+          range_condition(name, value, parts, binds)
         else
           parts << "#{name} = ?"
           binds << value
@@ -260,6 +263,28 @@ module Spinoff
       return self if parts.empty?
       clause = negate ? "NOT (#{parts.join(" AND ")})" : "(#{parts.join(" AND ")})"
       copy(conditions: @conditions + [clause], binds: @binds + binds)
+    end
+
+    # a..b is BETWEEN, a...b is >= and <, and an open end drops that bound.
+    def range_condition(name, range, parts, binds)
+      low = range.begin
+      high = range.end
+      bounds = []
+      if !low.nil? && !high.nil? && !range.exclude_end?
+        parts << "#{name} BETWEEN ? AND ?"
+        binds << low
+        binds << high
+        return
+      end
+      unless low.nil?
+        bounds << "#{name} >= ?"
+        binds << low
+      end
+      unless high.nil?
+        bounds << (range.exclude_end? ? "#{name} < ?" : "#{name} <= ?")
+        binds << high
+      end
+      parts << (bounds.empty? ? "#{name} IS NOT NULL" : bounds.join(" AND "))
     end
 
     def copy(columns: @columns, conditions: @conditions, binds: @binds, orders: @orders, limit: @limit, offset: @offset)

@@ -109,6 +109,14 @@ class SpinoffTest < Minitest::Test
     assert_raises(ArgumentError) { @items.insert_conflict(update: {price: 1}) }
   end
 
+  # A binary String (a Rack path segment) is bound as TEXT, so it matches text written by code.
+  def test_binary_strings_bind_as_text
+    @items.insert(name: "Nib".b, status: "active".b)
+    assert_equal 1, @items.where(name: "Nib").count
+    assert_equal 1, @items.where(name: "Nib".b, status: "active").count
+    assert_equal "text", @db[:items].where(name: "Nib").get(Spinoff.function(:typeof, :name))
+  end
+
   private
 
   def ids(dataset) = dataset.order(:id).all.map { |r| r["id"] }

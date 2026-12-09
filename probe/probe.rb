@@ -76,3 +76,27 @@ begin
 rescue Spinoff::SQLiteError => e
   show "error", e.message
 end
+
+schema = Spinoff::Schema.new(DB)
+schema.create_table(:members) do |t|
+  t.primary_key :id
+  t.integer :telegram_id, unique: true
+  t.string :name, null: false, default: "it's"
+  t.float :ratio, default: 1.5
+end
+schema.create_table(:visits) do |t|
+  t.foreign_key :member_id, :members, null: false, on_delete: :cascade
+  t.string :day, null: false
+  t.foreign_key :ref_id, :members, type: :string
+  t.primary_key [:member_id, :day]
+  t.unique [:day, :ref_id]
+  t.index [:member_id, :day]
+  t.index :day, unique: true, name: "visits_by_day"
+end
+schema.add_column(:members, :score, :integer, null: false, default: 0)
+schema.add_index(:members, :score)
+schema.rename_column(:members, :ratio, :weight)
+show "schema", DB[:sqlite_master].where("name LIKE ? OR name LIKE ?", "members%", "visits%").order(:name).select_map(:sql)
+schema.drop_index(:members, :score)
+schema.drop_table(:visits)
+show "schema left", DB[:sqlite_master].where("name LIKE ? OR name LIKE ?", "members%", "visits%").select_map(:name)

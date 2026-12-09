@@ -21,6 +21,7 @@
 # Row values are Integer, Float, String or nil, keyed by column name.
 require_relative "spinoff/version"
 require_relative "spinoff/sqlite"
+require_relative "spinoff/schema"
 
 module Spinoff
   # A column in ORDER BY, ascending or descending.

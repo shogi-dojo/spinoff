@@ -6,6 +6,7 @@
 #
 # bin/probe does all three.
 require_relative "../lib/spinoff"
+require_relative "migrations"
 
 path = ARGV.fetch(0, "build/spinoff.db")
 File.delete(path) if File.exist?(path)
@@ -219,3 +220,9 @@ begin
 rescue Spinoff::SQLiteError => e
   show "readonly absent", e.message.sub(path, "DB")
 end
+
+# Migrations in files of their own.
+File.delete("#{path}.files") if File.exist?("#{path}.files")
+files = Spinoff.sqlite("#{path}.files")
+show "migration files", [Spinoff.migrations.map { |m| m.version }, Spinoff::Migrator.run(files, Spinoff.migrations), files[:pages].all]
+files.close

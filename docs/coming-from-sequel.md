@@ -14,7 +14,7 @@
 | `max`, `min`, `sum`, `group`, `group_and_count`, `having { }` | Same, with `having("count(*) > ?", 1)` |
 | `Sequel.function(:min, :at)` in a select | `Spinoff.function(:min, :at)` |
 | `Sequel[:t][:c]`, `Sequel[:t].*`, `.as(:name)` | `Spinoff.qualify(:t, :c)`, `Spinoff.all_columns(:t)`, `Spinoff.as(col, :name)` |
-| `Sequel.migration` files and `Sequel::Migrator` | `Spinoff::Migration.new(n) { \|schema\| … }` in a literal list and `Spinoff::Migrator.run(db, list)`; continues Sequel's `schema_info` |
+| `Sequel.migration` files and `Sequel::Migrator` | `Spinoff.migration(n) { \|schema\| … }` in the same numbered files, an index that requires them, and `Spinoff::Migrator.run(db, Spinoff.migrations)`; continues Sequel's `schema_info`. Up only |
 | `create_table(:t) { String :name, null: false }` | `create_table(:t) { \|t\| t.string :name, null: false }` (same SQL as Sequel) |
 | Rows keyed by Symbol | Rows keyed by String (`row["name"]`) |
 | `Sequel::Model` and plugins | Not provided; plain classes over datasets |

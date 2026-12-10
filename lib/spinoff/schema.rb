@@ -24,6 +24,7 @@ module Spinoff
     when :float then "double precision"
     when :boolean then "boolean"
     when :blob then "blob"
+    when :datetime then "timestamp"
     else raise ArgumentError, "unknown column type: #{type}"
     end
   end
@@ -75,7 +76,12 @@ module Spinoff
       column(name, :boolean, null: null, default: default)
     end
 
-    # A column of type (:integer, :string, :text, :float, :boolean or :blob).
+    # Holds a Time, written as Spinoff.timestamp; read it back with Spinoff.time.
+    def datetime(name, null: true, default: nil)
+      column(name, :datetime, null: null, default: default)
+    end
+
+    # A column of type (:integer, :string, :text, :float, :boolean, :datetime or :blob).
     def column(name, type, null: true, default: nil, unique: false, primary_key: false)
       @columns << Spinoff.column_sql(name, type, null, default, unique, primary_key, nil, nil)
     end

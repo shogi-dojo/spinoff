@@ -18,7 +18,7 @@ bundle exec rake test                               # CRuby
 SPINEL_ROOT=/path/to/spinel bin/probe               # CRuby and native output must match
 ```
 
-Verified with Spinel master `b0c011c47` (and `300660eb1`).
+Verified with shogi-dojo/spinel `514effe1f`, the revision Road pins.
 
 Spinoff grew out of [Ruby on Road](https://github.com/shogi-dojo/ruby-on-road), whose
 `docs/sequel-on-spinel.md` records why porting Sequel itself is not practical.

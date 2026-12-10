@@ -18,4 +18,11 @@
 | `create_table(:t) { String :name, null: false }` | `create_table(:t) { \|t\| t.string :name, null: false }` (same SQL as Sequel) |
 | Rows keyed by Symbol | Rows keyed by String (`row["name"]`) |
 | `Sequel::Model` and plugins | Not provided; plain classes over datasets |
+| `where(id: dataset)`, `first(slug: "a")`, `as_hash(:id)`, `to_hash_groups(:id)` | Same |
+| `transaction(savepoint: true)` | A nested `transaction` is always a savepoint |
+| `transaction(mode: :immediate)`, `transaction(rollback: :always)` | `transaction(immediate: true)`, `transaction(rollback: true)` |
+| `Sequel::UniqueConstraintViolation` and the other constraint errors | `Spinoff::UniqueConstraintViolation`, ... |
+| `DateTime :at` columns, read as `Time` | `t.datetime :at`; a `Time` is written in UTC, and `Spinoff.time(row["at"])` reads it |
+| `TrueClass` columns, read as `true`/`false` | `t.boolean`; rows hold `1` or `0` |
+| `Sequel.connect(url, readonly: true)` | `Spinoff.sqlite(path, readonly: true)` |
 | Many adapters | SQLite |

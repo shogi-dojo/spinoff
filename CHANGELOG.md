@@ -6,6 +6,29 @@ Spinoff follows [Semantic Versioning](https://semver.org). The version lives in
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
+What the shop app (mise) needed to move off Sequel.
+
+### Fixed
+
+- `transaction` rolls back on any exception, a Road `halt` included; it used to leave the
+  transaction open, and every later one on the connection failed. `return` or `break` out of the
+  block commits.
+- A `Time` is stored as UTC `2026-12-10 10:00:00.500000`, the text Sequel writes in a UTC process,
+  instead of `2026-12-10 12:00:00 +0200`, which neither sorts nor compares with existing rows.
+- A row block that raises releases its statement, which otherwise held a stale snapshot.
+
+### Added
+
+- Nested `transaction` (a savepoint), `transaction(immediate: true)` for several processes writing
+  one file, and `transaction(rollback: true)` for tests.
+- `UniqueConstraintViolation`, `ForeignKeyConstraintViolation`, `NotNullConstraintViolation` and
+  `CheckConstraintViolation`, all `SQLiteError`s.
+- `Spinoff.time(text)` and `Spinoff.timestamp(time)`; `t.datetime` columns.
+- `where(id: dataset)` is `IN (SELECT ...)`; `first(slug: "a")`; `as_hash(:id)`, `to_hash_groups(:id)`.
+- `Spinoff.sqlite(path, readonly: true)` and `Database#close`.
+
 ## [0.2.0] - 2026-12-09
 
 - Published as the `spin-off` gem (`require "spinoff"` is unchanged).

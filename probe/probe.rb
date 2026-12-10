@@ -156,3 +156,66 @@ rescue Spinoff::MigrationError => e
   show "backup refused", e.message.sub(path, "DB")
 end
 File.delete(backup_path)
+
+# What an app moved from Sequel relies on.
+class ProbeHalt < Exception; end
+DB.run("PRAGMA foreign_keys = ON")
+DB.run("CREATE TABLE shelves (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, at TEXT)")
+DB.run("CREATE TABLE goods (id INTEGER PRIMARY KEY, shelf_id INTEGER NOT NULL REFERENCES shelves, name TEXT)")
+shelves = DB[:shelves]
+goods = DB[:goods]
+begin
+  DB.transaction do
+    shelves.insert(slug: "halted")
+    raise ProbeHalt, "halt"
+  end
+rescue ProbeHalt => e
+  show "halt rolls back", [e.message, shelves.count]
+end
+DB.transaction(immediate: true) do
+  shelves.insert(slug: "outer")
+  begin
+    DB.transaction do
+      shelves.insert(slug: "inner")
+      raise ArgumentError, "inner"
+    end
+  rescue ArgumentError
+    nil
+  end
+end
+show "savepoint", shelves.select_map(:slug)
+show "always rolls back", [DB.transaction(rollback: true) { shelves.delete }, shelves.count]
+begin
+  shelves.insert(slug: "outer")
+rescue Spinoff::UniqueConstraintViolation => e
+  show "unique", e.message
+end
+begin
+  goods.insert(shelf_id: 99, name: "x")
+rescue Spinoff::ForeignKeyConstraintViolation => e
+  show "foreign key", e.message
+end
+at = Time.utc(2026, 12, 10, 10, 0, 0, 500_000)
+shelf = shelves.insert(slug: "timed", at: at)
+show "time", [shelves.where(id: shelf).get(:at), Spinoff.time(shelves.where(id: shelf).get(:at)) == at, Spinoff.time(nil)]
+show "time compares", [shelves.where(at: (at - 1)..).count, shelves.where("\"at\" > ?", at).count]
+show "time short", Spinoff.timestamp(Spinoff.time("2026-01-02 03:04:05"))
+goods.insert(shelf_id: shelf, name: "pen")
+goods.insert(shelf_id: shelf, name: "ink")
+show "subquery", shelves.where(id: goods.where(name: "pen").select(:shelf_id)).select_map(:slug)
+show "first with", [shelves.first(slug: "timed")["id"] == shelf, shelves.first(slug: "none")]
+show "groups", goods.order(:id).to_hash_groups(:shelf_id).map { |_, rows| rows.map { |r| r["name"] } }
+show "as_hash", shelves.as_hash(:slug).keys.sort
+reader = Spinoff.sqlite(path, readonly: true)
+begin
+  show "readonly reads", reader[:goods].count
+  reader[:goods].insert(shelf_id: shelf, name: "no")
+rescue Spinoff::SQLiteError => e
+  show "readonly refuses", e.message
+end
+reader.close
+begin
+  Spinoff.sqlite("#{path}.absent", readonly: true)
+rescue Spinoff::SQLiteError => e
+  show "readonly absent", e.message.sub(path, "DB")
+end

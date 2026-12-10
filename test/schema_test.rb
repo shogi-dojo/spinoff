@@ -75,4 +75,16 @@ class SchemaTest < Minitest::Test
   def test_unknown_type
     assert_raises(ArgumentError) { @schema.add_column(:users, :x, :uuid) }
   end
+
+  # The DDL Sequel writes for DateTime and TrueClass columns.
+  def test_datetime_and_boolean_columns
+    @schema.create_table(:goods) do |t|
+      t.datetime :made_at, null: false
+      t.boolean :visible, null: false, default: true
+    end
+    @schema.add_column(:goods, :sold_at, :datetime)
+    assert_equal one_line(<<~SQL), sqlite_sql("goods")
+      CREATE TABLE "goods" ("made_at" timestamp NOT NULL, "visible" boolean DEFAULT (1) NOT NULL, "sold_at" timestamp)
+    SQL
+  end
 end

@@ -65,8 +65,22 @@ module Spinoff
     end
   end
 
-  # A Database on a new Spinoff::SQLite connection to path.
-  def self.sqlite(path) = Database.new(SQLite.new(path))
+  # A Database on a new Spinoff::SQLite connection to path. readonly: true opens a file
+  # that must exist and refuses writes, for another app's database.
+  def self.sqlite(path, readonly: false) = Database.new(SQLite.new(path, readonly: readonly))
+
+  # A Time as it is stored: UTC, "2026-12-10 10:00:00.500000". This is the text Sequel writes
+  # in a process whose zone is UTC, and it sorts in time order.
+  def self.timestamp(time) = time.getutc.strftime("%Y-%m-%d %H:%M:%S.%6N")
+
+  # The Time of a stored timestamp, in UTC, or nil for nil. The fraction may be missing.
+  def self.time(text)
+    return nil if text.nil?
+    parts = text.match(/\A(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.(\d{1,6}))?/)
+    raise ArgumentError, "not a timestamp: #{text}" if parts.nil?
+    micros = (parts[7] || "").ljust(6, "0").to_i
+    Time.utc(parts[1].to_i, parts[2].to_i, parts[3].to_i, parts[4].to_i, parts[5].to_i, parts[6].to_i, micros)
+  end
 
   def self.asc(column) = Order.new(column, false)
   def self.desc(column) = Order.new(column, true)
@@ -111,6 +125,7 @@ module Spinoff
     when true then "1"
     when false then "0"
     when Integer, Float then value.to_s
+    when Time then "'#{timestamp(value)}'"
     else "'#{value.to_s.gsub("'", "''")}'"
     end
   end
@@ -118,6 +133,7 @@ module Spinoff
   class Database
     def initialize(connection)
       @connection = connection
+      @depth = 0
       @statements = {}
     end
 
@@ -129,28 +145,57 @@ module Spinoff
       nil
     end
 
-    # Runs the block in a transaction: COMMIT when it returns, ROLLBACK when it raises.
-    def transaction
-      @connection.exec("BEGIN")
-      result = yield
-      @connection.exec("COMMIT")
-      result
-    rescue StandardError => e
-      @connection.exec("ROLLBACK")
-      raise e
+    # Runs the block in a transaction: COMMIT when it returns, ROLLBACK when it raises
+    # anything, a Road halt (an Exception, not a StandardError) included.
+    #
+    # A transaction inside another is a savepoint: raising out of it undoes only its own
+    # writes. immediate: true takes the write lock at once. Use it when the block reads and
+    # then writes and several processes share the file: SQLite refuses to turn a read
+    # transaction into a write one ("database is locked", whatever the busy timeout) after
+    # another process wrote. rollback: true always rolls back, for tests.
+    def transaction(immediate: false, rollback: false)
+      depth = @depth
+      savepoint = "spinoff_#{depth}"
+      @connection.exec(depth > 0 ? "SAVEPOINT #{savepoint}" : immediate ? "BEGIN IMMEDIATE" : "BEGIN")
+      @depth = depth + 1
+      open = true
+      begin
+        result = yield
+        finish(depth, savepoint, rollback)
+        open = false
+        result
+      rescue Exception => e # rubocop:disable Lint/RescueException
+        undo(depth, savepoint)
+        open = false
+        raise e
+      ensure
+        @depth = depth
+        finish(depth, savepoint, rollback) if open # left by return or break
+      end
+    end
+
+    # Finalizes the cached statements and closes the connection.
+    def close
+      @statements.each_value { |st| st.close }
+      @statements.clear
+      @connection.close
+      nil
     end
 
     # Each row of sql with binds, as a Hash keyed by column name.
     def each_row(sql, binds)
       st = statement(sql, binds)
       names = nil
-      while st.step
-        names ||= (0...st.column_count).map { |i| st.column_name(i) }
-        row = {}
-        names.each_with_index { |name, i| row[name] = value_at(st, i) }
-        yield row
+      begin
+        while st.step
+          names ||= (0...st.column_count).map { |i| st.column_name(i) }
+          row = {}
+          names.each_with_index { |name, i| row[name] = value_at(st, i) }
+          yield row
+        end
+      ensure
+        st.reset # also when the block raises: an open statement would hold its snapshot
       end
-      st.reset
       nil
     end
 
@@ -174,6 +219,19 @@ module Spinoff
 
     private
 
+    def finish(depth, savepoint, rollback)
+      return undo(depth, savepoint) if rollback
+      @connection.exec(depth > 0 ? "RELEASE #{savepoint}" : "COMMIT")
+    end
+
+    # SQLite may have rolled back by itself already (a full disk, a failed COMMIT): then
+    # there is nothing to undo, and the first error is the one to raise.
+    def undo(depth, savepoint)
+      @connection.exec(depth > 0 ? "ROLLBACK TO #{savepoint}; RELEASE #{savepoint}" : "ROLLBACK")
+    rescue SQLiteError
+      nil
+    end
+
     def statement(sql, binds)
       st = (@statements[sql] ||= @connection.prepare(sql))
       st.reset
@@ -184,6 +242,7 @@ module Spinoff
         when false then st.bind_int(i + 1, 0)
         when Integer then st.bind_int(i + 1, value)
         when Float then st.bind_float(i + 1, value)
+        when Time then st.bind_text(i + 1, Spinoff.timestamp(value))
         else st.bind_text(i + 1, value.to_s)
         end
       end
@@ -224,6 +283,7 @@ module Spinoff
 
     # where(id: 1, status: "active"), where(id: [1, 2]), where(note: nil),
     # where(price: 100..200), where(day: from...to), where(price: 100..),
+    # where(id: tagged.select(:product_id)) is IN (SELECT ...),
     # where("price > ? AND price < ?", 100, 200)
     def where(conditions = nil, *args)
       return where_sql(conditions, args) if conditions.is_a?(String)
@@ -271,6 +331,22 @@ module Spinoff
       values
     end
 
+    # The rows by one column's value: as_hash(:id) => {1 => {"id" => 1, ...}}. The last row wins.
+    def as_hash(column)
+      key = column.to_s
+      rows = {}
+      each { |row| rows[row[key]] = row }
+      rows
+    end
+
+    # The rows grouped by one column's value, each group in order: what a one-to-many load needs.
+    def to_hash_groups(column)
+      key = column.to_s
+      groups = {}
+      each { |row| (groups[row[key]] ||= []) << row }
+      groups
+    end
+
     # The values of one column, in order: select_map(:id) => [1, 2, 3].
     def select_map(column)
       key = column.to_s
@@ -279,7 +355,9 @@ module Spinoff
       values
     end
 
-    def first
+    # The first row, or nil: first, first(slug: "pen").
+    def first(conditions = nil)
+      return where(conditions).first unless conditions.nil?
       found = nil
       @db.each_row(limit(1).select_sql, query_binds) { |row| found ||= row }
       found
@@ -345,6 +423,9 @@ module Spinoff
       @db.write("DELETE FROM #{Spinoff.quote(@table)}#{where_clause}", @binds)
     end
 
+    # The binds of the SELECT: WHERE's, then HAVING's.
+    def query_binds = @having_binds.empty? ? @binds : @binds + @having_binds
+
     # The SELECT with ? placeholders, as it is prepared.
     def select_sql
       sql = +"SELECT #{@columns.empty? ? "*" : @columns.join(", ")} FROM #{Spinoff.quote(@table)}"
@@ -367,9 +448,6 @@ module Spinoff
     end
 
     private
-
-    # The binds of the SELECT: WHERE's, then HAVING's.
-    def query_binds = @having_binds.empty? ? @binds : @binds + @having_binds
 
     def aggregate(function, column)
       @db.single_value("SELECT #{function}(#{Spinoff.quote(column)}) FROM (#{select_sql})", query_binds)
@@ -431,6 +509,9 @@ module Spinoff
           binds.concat(value)
         when Range
           range_condition(name, value, parts, binds)
+        when Dataset
+          parts << "#{name} IN (#{value.select_sql})"
+          binds.concat(value.query_binds)
         else
           parts << "#{name} = ?"
           binds << value

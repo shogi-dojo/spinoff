@@ -28,6 +28,32 @@
 # A failing call raises Spinoff::SQLiteError with SQLite's message.
 module Spinoff
   class SQLiteError < StandardError
+    # The error for SQLite's message: a constraint failure has a class of its own, so an
+    # app can rescue "this slug is taken" without reading the text.
+    def self.for(message)
+      case message
+      when /\AUNIQUE constraint failed/ then UniqueConstraintViolation.new(message)
+      when /\AFOREIGN KEY constraint failed/ then ForeignKeyConstraintViolation.new(message)
+      when /\ANOT NULL constraint failed/ then NotNullConstraintViolation.new(message)
+      when /\ACHECK constraint failed/ then CheckConstraintViolation.new(message)
+      else new(message)
+      end
+    end
+  end
+
+  class ConstraintViolation < SQLiteError
+  end
+
+  class UniqueConstraintViolation < ConstraintViolation
+  end
+
+  class ForeignKeyConstraintViolation < ConstraintViolation
+  end
+
+  class NotNullConstraintViolation < ConstraintViolation
+  end
+
+  class CheckConstraintViolation < ConstraintViolation
   end
 
   class SQLite
@@ -46,9 +72,10 @@ if RUBY_ENGINE == "spinel"
     ffi_source <<~C
       #include <sqlite3.h>
       /* Handles cross into Ruby as integers: 0 is "none". */
-      long spinoff_db_open(const char *path) {
+      long spinoff_db_open(const char *path, int readonly) {
         sqlite3 *db = NULL;
-        int rc = sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, NULL);
+        int mode = readonly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
+        int rc = sqlite3_open_v2(path, &db, mode | SQLITE_OPEN_NOMUTEX, NULL);
         if (rc != SQLITE_OK) { sqlite3_close(db); return 0; }
         return (long)(intptr_t)db;
       }
@@ -94,7 +121,7 @@ if RUBY_ENGINE == "spinel"
       int spinoff_st_bind_null(long st, int i) { return sqlite3_bind_null((sqlite3_stmt *)(intptr_t)st, i); }
       int spinoff_st_finalize(long st) { return sqlite3_finalize((sqlite3_stmt *)(intptr_t)st); }
     C
-    ffi_func :spinoff_db_open, [:str], :long
+    ffi_func :spinoff_db_open, [:str, :int], :long
     ffi_func :spinoff_db_exec, [:long, :str], :int
     ffi_func :spinoff_db_errmsg, [:long], :str
     ffi_func :spinoff_db_last_id, [:long], :long
@@ -156,7 +183,7 @@ if RUBY_ENGINE == "spinel"
 
         def step
           rc = SpinoffSQL.spinoff_st_step(@st)
-          raise Spinoff::SQLiteError, SpinoffSQL.spinoff_db_errmsg(@db) if rc < 0
+          raise Spinoff::SQLiteError.for(SpinoffSQL.spinoff_db_errmsg(@db)) if rc < 0
           rc == 1
         end
 
@@ -174,13 +201,13 @@ if RUBY_ENGINE == "spinel"
         end
       end
 
-      def initialize(path)
-        @db = SpinoffSQL.spinoff_db_open(path)
+      def initialize(path, readonly: false)
+        @db = SpinoffSQL.spinoff_db_open(path, readonly ? 1 : 0)
         raise Spinoff::SQLiteError, "cannot open #{path}" if @db == 0
       end
 
       def exec(sql)
-        raise Spinoff::SQLiteError, SpinoffSQL.spinoff_db_errmsg(@db) if SpinoffSQL.spinoff_db_exec(@db, sql) != 0
+        raise Spinoff::SQLiteError.for(SpinoffSQL.spinoff_db_errmsg(@db)) if SpinoffSQL.spinoff_db_exec(@db, sql) != 0
         self
       end
 
@@ -271,7 +298,7 @@ else
           @row = @st.step
           !@row.nil?
         rescue SQLite3::Exception => e
-          raise Spinoff::SQLiteError, SQLite.message(e)
+          raise Spinoff::SQLiteError.for(SQLite.message(e))
         end
 
         def int(i)
@@ -288,23 +315,23 @@ else
         end
       end
 
-      def initialize(path)
-        @db = SQLite3::Database.new(path)
-      rescue SQLite3::Exception => e
-        raise Spinoff::SQLiteError, SQLite.message(e)
+      def initialize(path, readonly: false)
+        @db = SQLite3::Database.new(path, readonly: readonly)
+      rescue SQLite3::Exception
+        raise Spinoff::SQLiteError, "cannot open #{path}"
       end
 
       def exec(sql)
         @db.execute_batch(sql)
         self
       rescue SQLite3::Exception => e
-        raise Spinoff::SQLiteError, SQLite.message(e)
+        raise Spinoff::SQLiteError.for(SQLite.message(e))
       end
 
       def prepare(sql)
         Statement.new(@db.prepare(sql))
       rescue SQLite3::Exception => e
-        raise Spinoff::SQLiteError, SQLite.message(e)
+        raise Spinoff::SQLiteError.for(SQLite.message(e))
       end
 
       def last_insert_id

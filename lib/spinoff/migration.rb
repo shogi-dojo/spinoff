@@ -1,17 +1,19 @@
 # frozen_string_literal: true
 
-# Migrations that compile into the app. A native binary has no migration directory to
-# glob or files to load, so the app lists its migrations as literal objects and the same
-# binary migrates its database before it serves:
+# Migrations, one file each as in Sequel, that compile into the app:
 #
-#   MIGRATIONS = [
-#     Spinoff::Migration.new(1) do |schema|
-#       schema.create_table(:users) { |t| t.primary_key :id; t.string :name }
-#     end,
-#     Spinoff::Migration.new(2) { |schema| schema.add_column(:users, :avatar, :string) },
-#   ].freeze
+#   # db/migrations/001_create_users.rb
+#   Spinoff.migration(1) do |schema|
+#     schema.create_table(:users) { |t| t.primary_key :id; t.string :name }
+#   end
 #
-#   Spinoff::Migrator.run(DB, MIGRATIONS)   # => 2
+#   # db/migrations.rb: a native binary has no directory to read, so this names the files
+#   require_relative "migrations/001_create_users"
+#   require_relative "migrations/002_add_avatar"
+#
+#   Spinoff::Migrator.run(DB, Spinoff.migrations)   # => 2
+#
+# Migrator.missing(directory) lists the files that index forgot, for the app's tests.
 #
 # The version lives where Sequel's IntegerMigrator keeps it, schema_info.version, so a
 # database first migrated by Sequel carries on: give each Sequel migration file's number
@@ -35,7 +37,28 @@ module Spinoff
     end
   end
 
+  @migrations = []
+
+  # Registers the migration a file holds. Its number is the file's, and the order they run in.
+  def self.migration(version, &up)
+    migration = Migration.new(version, &up)
+    @migrations << migration
+    migration
+  end
+
+  # Every migration registered so far, in the order their files were required.
+  def self.migrations = @migrations
+
   module Migrator
+    # The migration files in directory (001_name.rb) whose number is not among migrations: ones
+    # the index does not require, so a compiled app would skip them. An app's tests check
+    # that this is empty.
+    def self.missing(directory, migrations = Spinoff.migrations)
+      versions = migrations.map { |m| m.version }
+      files = Dir.children(directory).select { |name| name.match?(/\A\d+_.+\.rb\z/) }
+      files.reject { |name| versions.include?(name.to_i) }.sort
+    end
+
     # The database's schema_info version; 0 when it has none yet.
     def self.current(db)
       return 0 if db[:sqlite_master].where(type: "table", name: "schema_info").empty?

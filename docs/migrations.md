@@ -1,30 +1,48 @@
 # Migrations
 
-A native binary has no migration directory to read, so migrations are objects in a
-literal list, and the binary migrates its own database before it serves:
+One file per migration, numbered, as in Sequel:
 
 ```ruby
-MIGRATIONS = [
-  Spinoff::Migration.new(1) do |schema|
-    schema.create_table(:users) do |t|
-      t.primary_key :id
-      t.string :name, null: false
-      t.index :name
-    end
-  end,
-  Spinoff::Migration.new(2) { |schema| schema.add_column(:users, :avatar, :string) },
-].freeze
-
-Spinoff::Migrator.run(DB, MIGRATIONS)       # => 2; each migration in its own transaction
-Spinoff::Migrator.ahead?(DB, MIGRATIONS)    # a newer release already migrated this database
+# db/migrations/001_create_users.rb
+Spinoff.migration(1) do |schema|
+  schema.create_table(:users) do |t|
+    t.primary_key :id
+    t.string :name, null: false
+    t.index :name
+  end
+end
 ```
+
+```ruby
+# db/migrations/002_add_avatar.rb
+Spinoff.migration(2) { |schema| schema.add_column(:users, :avatar, :string) }
+```
+
+A native binary has no directory to read, so an index names the files for the compiler, and the
+binary migrates its own database before it serves:
+
+```ruby
+# db/migrations.rb
+require_relative "migrations/001_create_users"
+require_relative "migrations/002_add_avatar"
+```
+
+```ruby
+Spinoff::Migrator.run(DB, Spinoff.migrations)       # => 2; each migration in its own transaction
+Spinoff::Migrator.ahead?(DB, Spinoff.migrations)    # a newer release already migrated this database
+```
+
+Have a test catch a file the index forgot: `assert_empty Spinoff::Migrator.missing("db/migrations")`.
+
+Any list of `Spinoff::Migration.new(1) { |schema| ... }` works in place of `Spinoff.migrations`, for
+a process that holds several databases.
 
 Migrations only go up. The way back is a backup: give `run` a path and, when at least one
 migration is pending, it first writes a consistent copy of the database there (`VACUUM INTO`;
 the path must not exist yet). If a migration fails, the `MigrationError` names that copy:
 
 ```ruby
-Spinoff::Migrator.run(DB, MIGRATIONS, backup: "#{path}.pre-#{Time.now.to_i}")
+Spinoff::Migrator.run(DB, Spinoff.migrations, backup: "#{path}.pre-#{Time.now.to_i}")
 ```
 
 To roll a release back, stop the app, restore the copy and start the previous binary. To roll

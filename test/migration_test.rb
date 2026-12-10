@@ -107,4 +107,27 @@ class MigrationTest < Minitest::Test
       assert_equal 3, Spinoff::Migrator.current(Spinoff.sqlite(backup))
     end
   end
+
+  # One file per migration, required by an index in any order.
+  def test_migration_files
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "002_add_score.rb"), <<~RUBY)
+        Spinoff.migration(2) { |schema| schema.add_column(:users, :score, :integer) }
+      RUBY
+      File.write(File.join(dir, "001_create_users.rb"), <<~RUBY)
+        Spinoff.migration(1) { |schema| schema.create_table(:users) { |t| t.primary_key :id } }
+      RUBY
+      File.write(File.join(dir, "README.md"), "not a migration")
+      assert_equal %w[001_create_users.rb 002_add_score.rb], Spinoff::Migrator.missing(dir)
+      require File.join(dir, "002_add_score.rb")
+      assert_equal ["001_create_users.rb"], Spinoff::Migrator.missing(dir)
+      require File.join(dir, "001_create_users.rb")
+      assert_empty Spinoff::Migrator.missing(dir)
+      assert_equal 2, Spinoff::Migrator.run(@db, Spinoff.migrations)
+      @db[:users].insert(score: 3)
+      assert_equal [{"id" => 1, "score" => 3}], @db[:users].all
+    end
+  ensure
+    Spinoff.migrations.clear
+  end
 end

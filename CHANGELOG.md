@@ -6,6 +6,12 @@ Spinoff follows [Semantic Versioning](https://semver.org). The version lives in
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-10
+
+- One file per migration, as in Sequel: `Spinoff.migration(1) { |schema| ... }` in
+  `db/migrations/001_name.rb`, run as `Migrator.run(db, Spinoff.migrations)`.
+  `Migrator.missing(directory)` lists files an app's index does not require.
+
 ## [0.3.0] - 2026-12-10
 
 What the shop app (mise) needed to move off Sequel.

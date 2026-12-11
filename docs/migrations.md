@@ -54,3 +54,13 @@ The version is Sequel's `schema_info.version`, and `create_table` writes the SQL
 writes for SQLite. A database Sequel migrated therefore carries on: give each Spinoff
 migration its Sequel file's number, and only the newer ones run. Checked against ballet's
 nine Sequel migrations: same columns, indexes and foreign keys. Migrations only go up.
+
+## Changing a table
+
+SQLite can add, drop and rename a column, but not change one. `schema.set_column_allow_null(:edits,
+:word_id)` and `set_column_not_null` rebuild the table the way SQLite documents: a new table, the
+rows, then the new one in the old one's place, with its indexes and triggers.
+
+Foreign keys are therefore off while migrations run. Each migration is checked as a whole
+(`PRAGMA foreign_key_check`) before it commits, and one that breaks a reference is undone. A
+delete in a migration does not cascade: delete the rows that refer to it as well.

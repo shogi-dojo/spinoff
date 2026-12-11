@@ -6,6 +6,32 @@ Spinoff follows [Semantic Versioning](https://semver.org). The version lives in
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
+What the dictionary app (jibiki) needed to move off Sequel.
+
+### Added
+
+- `Spinoff::Model` (`require "spinoff/model"`): typed columns, defaults, validation, hooks,
+  `many_to_one`, `one_to_many` and `one_to_one` with eager loading, composite keys, timestamps,
+  and `Model.problems` to compare the classes with the database. See docs/models.md.
+- Conditions: `Spinoff.or`, `Spinoff.like`, `Spinoff.escape_like`, and literals in `where`,
+  `exclude` and `order`, binds included.
+- `distinct`, `select_rows`, `select_hash`, `select_hash_groups`, `any?`, `none?` and
+  `Database#table_exists?`.
+- Migrations: `set_column_allow_null`, `set_column_not_null` (the table is rebuilt with its rows,
+  indexes and triggers), `add_foreign_key`, `t.check`, and `key:` on `t.foreign_key`.
+
+### Changed
+
+- The migrator turns `foreign_keys` off while it runs and checks every reference before each
+  migration commits, as SQLite advises for rebuilding a table. A delete in a migration no longer
+  cascades; one that leaves a broken reference is undone and raises.
+
+### Fixed
+
+- `select_map` of a qualified column (`Spinoff.qualify(:notes, :term)`) returned nils.
+
 ## [0.4.0] - 2026-12-10
 
 - One file per migration, as in Sequel: `Spinoff.migration(1) { |schema| ... }` in

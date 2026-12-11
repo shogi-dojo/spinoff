@@ -7,8 +7,11 @@ cd "$root"
 mkdir -p build
 spinel="${SPINEL_ROOT:?set SPINEL_ROOT to a built Spinel checkout}/bin/spinel"
 "$spinel" --version
-ruby probe/probe.rb build/ruby.db > build/ruby.txt
-"$spinel" --strict-require probe/probe.rb -o build/probe
-build/probe build/native.db > build/native.txt
-diff -u build/ruby.txt build/native.txt
-echo "parity: $(wc -l < build/ruby.txt | tr -d ' ') lines match"
+for probe in probe models; do
+  rm -f build/ruby.db* build/native.db*
+  ruby "probe/$probe.rb" build/ruby.db > "build/$probe.ruby.txt"
+  "$spinel" --strict-require "probe/$probe.rb" -o "build/$probe"
+  "build/$probe" build/native.db > "build/$probe.native.txt"
+  diff -u "build/$probe.ruby.txt" "build/$probe.native.txt"
+  echo "$probe: $(wc -l < "build/$probe.ruby.txt" | tr -d ' ') lines match"
+done

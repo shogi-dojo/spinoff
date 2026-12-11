@@ -98,10 +98,13 @@ module Spinoff
       return version if pending.empty?
       back_up(db, backup) if backup
       create_schema_info(db)
+      enforced = db.single_value("PRAGMA foreign_keys", []) == 1
+      db.run("PRAGMA foreign_keys = OFF") if enforced
       pending.each do |migration|
         begin
           db.transaction do
             migration.apply(Schema.new(db))
+            check_references(db, migration) if enforced
             db[:schema_info].update(version: migration.version)
           end
         rescue StandardError => e
@@ -112,6 +115,18 @@ module Spinoff
         version = migration.version
       end
       version
+    ensure
+      db.run("PRAGMA foreign_keys = ON") if enforced
+    end
+
+    # Foreign keys are off while migrations run, as SQLite advises for rebuilding a table: with
+    # them on, dropping the old one would delete or refuse the rows that refer to it. So each
+    # migration is checked as a whole before it is committed.
+    def self.check_references(db, migration)
+      broken = []
+      db.each_values("PRAGMA foreign_key_check", []) { |row| broken << "#{row[0]} row #{row[1]} refers to no #{row[2]}" }
+      return if broken.empty?
+      raise ForeignKeyConstraintViolation, "migration #{migration.version}: #{broken.first(3).join("; ")}"
     end
 
     # A consistent copy of the whole database at path, which must not exist yet.

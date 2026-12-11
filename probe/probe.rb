@@ -226,3 +226,45 @@ File.delete("#{path}.files") if File.exist?("#{path}.files")
 files = Spinoff.sqlite("#{path}.files")
 show "migration files", [Spinoff.migrations.map { |m| m.version }, Spinoff::Migrator.run(files, Spinoff.migrations), files[:pages].all]
 files.close
+
+# Conditions, orders and selections beyond plain columns.
+extra = Spinoff.sqlite("#{path}.features")
+extra.run("DROP TABLE IF EXISTS words; CREATE TABLE words (id INTEGER PRIMARY KEY, term TEXT, kind TEXT, rank INTEGER)")
+words = extra[:words]
+[["pen", "n", 3], ["pencil", "n", 1], ["run", "v", 2], ["50%", "n", nil]].each { |t, k, r| words.insert(term: t, kind: k, rank: r) }
+show "or", words.where(Spinoff.or({ term: "pen" }, { kind: "v", rank: 2 })).select_map(:id)
+show "or with like and dataset", words.where(Spinoff.or(Spinoff.like(:term, "run%"), { id: words.where(rank: 1).select(:id) })).order(:id).select_map(:id)
+show "like escaped", words.where(Spinoff.like(:term, "%#{Spinoff.escape_like("0%")}")).select_map(:term)
+show "exclude or", words.exclude(Spinoff.or(Spinoff.like(:term, "pen%"), { rank: nil })).select_map(:id)
+exact = Spinoff.lit("CASE WHEN \"term\" = ? THEN 0 ELSE 1 END", "run")
+show "order by expression", words.where(kind: %w[n v]).order(exact, Spinoff.lit("coalesce(\"rank\", 9)")).select_map(:term)
+show "distinct", words.select(:kind).distinct.order(:kind).select_map(:kind)
+show "select_rows", words.order(:id).limit(2).select_rows(:term, :rank)
+show "select_hash", words.select_hash(:term, :id)
+show "select_hash_groups", words.order(:id).select_hash_groups(:kind, :term)
+show "presence", [words.any?, words.where(id: 9).none?, extra.table_exists?(:words), extra.table_exists?("verbs")]
+extra.close
+
+# A migration that rebuilds a table other rows refer to.
+File.delete("#{path}.alter") if File.exist?("#{path}.alter")
+altered = Spinoff.sqlite("#{path}.alter")
+altered.run("PRAGMA foreign_keys = ON")
+steps = [
+  Spinoff::Migration.new(1) do |schema|
+    schema.create_table(:edits) do |t|
+      t.primary_key :id
+      t.integer :word_id, null: false
+      t.string :status, null: false, default: "open"
+      t.check :edits_status, status: %w[open closed]
+      t.index :word_id
+    end
+    schema.create_table(:events) { |t| t.foreign_key :edit_id, :edits, on_delete: :cascade }
+  end,
+  Spinoff::Migration.new(2) { |schema| schema.set_column_allow_null(:edits, :word_id) }
+]
+Spinoff::Migrator.run(altered, steps, target: 1)
+altered[:edits].insert(word_id: 5)
+altered[:events].insert(edit_id: 1)
+show "rebuilt", [Spinoff::Migrator.run(altered, steps), altered[:edits].insert(word_id: nil), altered[:events].count]
+show "rebuilt sql", altered[:sqlite_master].where(tbl_name: "edits").order(:name).select_map(:sql)
+altered.close

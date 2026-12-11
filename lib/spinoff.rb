@@ -51,6 +51,74 @@ module Spinoff
 
   def self.lit(sql, *binds) = Literal.new(sql, binds)
 
+  # column LIKE pattern as a condition, with \\ escaping: where(Spinoff.like(:name, "pen%")).
+  # column may be an SQL expression: Spinoff.like(Spinoff.lit("replace(\"reading\", '.', '')"), "ta%").
+  # SQLite folds the case of ASCII letters only.
+  def self.like(column, pattern)
+    return Literal.new("#{column.sql} LIKE ? ESCAPE '\\'", column.binds + [pattern]) if column.is_a?(Literal)
+    Literal.new("#{quote(column)} LIKE ? ESCAPE '\\'", [pattern])
+  end
+
+  # text for use inside a like pattern, its own %, _ and \\ taken literally.
+  def self.escape_like(text) = text.gsub(/[\\%_]/) { |char| "\\#{char}" }
+
+  # A condition that holds when any of these does: where(Spinoff.or({id: 1}, Spinoff.lit("price > ?", 5))).
+  # Each is a Hash, as where takes it, or a literal.
+  def self.or(*conditions)
+    raise ArgumentError, "Spinoff.or needs a condition" if conditions.empty?
+    binds = []
+    parts = conditions.map { |condition| condition_sql(condition, binds) }
+    Literal.new(parts.join(" OR "), binds)
+  end
+
+  # The SQL of a Hash or literal condition in brackets, its values added to binds.
+  def self.condition_sql(condition, binds)
+    if condition.is_a?(Literal)
+      binds.concat(condition.binds)
+      return "(#{condition.sql})"
+    end
+    parts = condition.map { |column, value| comparison_sql(quote(column), value, binds) }
+    parts.empty? ? "(1)" : "(#{parts.join(" AND ")})"
+  end
+
+  # name compared with one where value: nil, an Array, a Range, a Dataset or a plain value.
+  def self.comparison_sql(name, value, binds)
+    case value
+    when nil then "#{name} IS NULL"
+    when Array
+      binds.concat(value)
+      "#{name} IN (#{Array.new(value.size, "?").join(", ")})"
+    when Range then range_sql(name, value, binds)
+    when Dataset
+      binds.concat(value.query_binds)
+      "#{name} IN (#{value.select_sql})"
+    else
+      binds << value
+      "#{name} = ?"
+    end
+  end
+
+  # a..b is BETWEEN, a...b is >= and <, and an open end drops that bound.
+  def self.range_sql(name, range, binds)
+    low = range.begin
+    high = range.end
+    if !low.nil? && !high.nil? && !range.exclude_end?
+      binds << low
+      binds << high
+      return "#{name} BETWEEN ? AND ?"
+    end
+    bounds = []
+    unless low.nil?
+      bounds << "#{name} >= ?"
+      binds << low
+    end
+    unless high.nil?
+      bounds << (range.exclude_end? ? "#{name} < ?" : "#{name} <= ?")
+      binds << high
+    end
+    bounds.empty? ? "#{name} IS NOT NULL" : bounds.join(" AND ")
+  end
+
   # The value an upsert tried to insert into column, for insert_conflict(update:).
   def self.excluded(column) = Literal.new("excluded.#{quote(column)}", [])
 
@@ -88,6 +156,7 @@ module Spinoff
   # "name" with embedded double quotes doubled.
   def self.quote(name)
     return name.sql if name.is_a?(Identifier)
+    raise ArgumentError, "an SQL literal is not a column here: #{name.sql}" if name.is_a?(Literal)
     "\"#{name.to_s.gsub("\"", "\"\"")}\""
   end
 
@@ -145,6 +214,10 @@ module Spinoff
       nil
     end
 
+    def table_exists?(name)
+      !single_value("SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?", [name.to_s]).nil?
+    end
+
     # Runs the block in a transaction: COMMIT when it returns, ROLLBACK when it raises
     # anything, a Road halt (an Exception, not a StandardError) included.
     #
@@ -179,6 +252,17 @@ module Spinoff
       @statements.each_value { |st| st.close }
       @statements.clear
       @connection.close
+      nil
+    end
+
+    # Each row of sql with binds, as an Array of its values in SELECT order.
+    def each_values(sql, binds)
+      st = statement(sql, binds)
+      begin
+        yield (0...st.column_count).map { |i| value_at(st, i) } while st.step
+      ensure
+        st.reset
+      end
       nil
     end
 
@@ -264,8 +348,11 @@ module Spinoff
     attr_reader :table
 
     def initialize(db, table, columns = [], conditions = [], binds = [], orders = [], limit = nil, offset = nil,
-                   conflict = nil, joins = [], last_table = nil, groups = [], having = [], having_binds = [])
+                   conflict = nil, joins = [], last_table = nil, groups = [], having = [], having_binds = [],
+                   order_binds = [], distinct = false)
       @db = db
+      @order_binds = order_binds
+      @distinct = distinct
       @groups = groups
       @having = having
       @having_binds = having_binds
@@ -284,7 +371,8 @@ module Spinoff
     # where(id: 1, status: "active"), where(id: [1, 2]), where(note: nil),
     # where(price: 100..200), where(day: from...to), where(price: 100..),
     # where(id: tagged.select(:product_id)) is IN (SELECT ...),
-    # where("price > ? AND price < ?", 100, 200)
+    # where("price > ? AND price < ?", 100, 200), where(Spinoff.like(:name, "pen%")),
+    # where(Spinoff.or({status: "sold"}, {price: 0}))
     def where(conditions = nil, *args)
       return where_sql(conditions, args) if conditions.is_a?(String)
       filtered(conditions, false)
@@ -295,9 +383,22 @@ module Spinoff
 
     def select(*columns) = copy(columns: columns.map { |c| Spinoff.quote(c) })
 
-    # order(:name), order(:name, Spinoff.desc(:price)). Replaces any earlier order.
+    # SELECT DISTINCT: select(:status).distinct.
+    def distinct = copy(distinct: true)
+
+    # order(:name), order(:name, Spinoff.desc(:price)), order(Spinoff.lit("length(\"name\")")).
+    # Replaces any earlier order.
     def order(*columns)
-      copy(orders: columns.map { |c| c.is_a?(Order) ? c.to_sql : Spinoff.quote(c) })
+      binds = []
+      orders = columns.map do |c|
+        if c.is_a?(Literal)
+          binds.concat(c.binds)
+          c.sql
+        else
+          c.is_a?(Order) ? c.to_sql : Spinoff.quote(c)
+        end
+      end
+      copy(orders: orders, order_binds: binds)
     end
 
     # join(:users, id: :user_id) is INNER JOIN "users" ON ("users"."id" = "items"."user_id"):
@@ -308,7 +409,7 @@ module Spinoff
     def left_join(table, conditions) = joined("LEFT JOIN", table, conditions)
 
     # reverse_order(:day, :id) is order(Spinoff.desc(:day), Spinoff.desc(:id)).
-    def reverse_order(*columns) = copy(orders: columns.map { |c| Spinoff.desc(c).to_sql })
+    def reverse_order(*columns) = copy(orders: columns.map { |c| Spinoff.desc(c).to_sql }, order_binds: [])
 
     def limit(count, offset = nil) = copy(limit: count, offset: offset || @offset)
     def offset(count) = copy(offset: count)
@@ -349,10 +450,33 @@ module Spinoff
 
     # The values of one column, in order: select_map(:id) => [1, 2, 3].
     def select_map(column)
-      key = column.to_s
       values = []
-      select(column).each { |row| values << row[key] }
+      each_selected([column]) { |row| values << row[0] }
       values
+    end
+
+    # The values of several columns, an Array for each row: select_rows(:id, :name) =>
+    # [[1, "Pen"], [2, "Ink"]]. Sequel's select_map([:id, :name]).
+    def select_rows(*columns)
+      rows = []
+      each_selected(columns) { |row| rows << row }
+      rows
+    end
+
+    # One column's values by another's: select_hash(:id, :name) => {1 => "Pen"}. The last row
+    # wins.
+    def select_hash(key, value)
+      values = {}
+      each_selected([key, value]) { |row| values[row[0]] = row[1] }
+      values
+    end
+
+    # One column's values by another's, all of them: select_hash_groups(:shelf_id, :name) =>
+    # {1 => ["Pen", "Ink"]}.
+    def select_hash_groups(key, value)
+      groups = {}
+      each_selected([key, value]) { |row| (groups[row[0]] ||= []) << row[1] }
+      groups
     end
 
     # The first row, or nil: first, first(slug: "pen").
@@ -386,6 +510,8 @@ module Spinoff
     end
 
     def empty? = @db.single_value("SELECT 1 FROM (#{select_sql}) LIMIT 1", query_binds).nil?
+    def any? = !empty?
+    def none? = empty?
 
     # An upsert for the next insert (SQLite ON CONFLICT):
     #   insert_conflict                                   # DO NOTHING
@@ -423,12 +549,12 @@ module Spinoff
       @db.write("DELETE FROM #{Spinoff.quote(@table)}#{where_clause}", @binds)
     end
 
-    # The binds of the SELECT: WHERE's, then HAVING's.
-    def query_binds = @having_binds.empty? ? @binds : @binds + @having_binds
+    # The binds of the SELECT: WHERE's, then HAVING's, then ORDER BY's.
+    def query_binds = @having_binds.empty? && @order_binds.empty? ? @binds : @binds + @having_binds + @order_binds
 
     # The SELECT with ? placeholders, as it is prepared.
     def select_sql
-      sql = +"SELECT #{@columns.empty? ? "*" : @columns.join(", ")} FROM #{Spinoff.quote(@table)}"
+      sql = +"SELECT #{"DISTINCT " if @distinct}#{@columns.empty? ? "*" : @columns.join(", ")} FROM #{Spinoff.quote(@table)}"
       @joins.each { |join| sql << join }
       sql << where_clause
       sql << " GROUP BY #{@groups.join(", ")}" unless @groups.empty?
@@ -448,6 +574,11 @@ module Spinoff
     end
 
     private
+
+    def each_selected(columns, &block)
+      scope = select(*columns)
+      @db.each_values(scope.select_sql, scope.query_binds, &block)
+    end
 
     def aggregate(function, column)
       @db.single_value("SELECT #{function}(#{Spinoff.quote(column)}) FROM (#{select_sql})", query_binds)
@@ -498,57 +629,17 @@ module Spinoff
     end
 
     def filtered(conditions, negate)
-      parts = []
+      return self if conditions.is_a?(Hash) && conditions.empty?
       binds = []
-      conditions.each do |column, value|
-        name = Spinoff.quote(column)
-        case value
-        when nil then parts << "#{name} IS NULL"
-        when Array
-          parts << "#{name} IN (#{Array.new(value.size, "?").join(", ")})"
-          binds.concat(value)
-        when Range
-          range_condition(name, value, parts, binds)
-        when Dataset
-          parts << "#{name} IN (#{value.select_sql})"
-          binds.concat(value.query_binds)
-        else
-          parts << "#{name} = ?"
-          binds << value
-        end
-      end
-      return self if parts.empty?
-      clause = negate ? "NOT (#{parts.join(" AND ")})" : "(#{parts.join(" AND ")})"
-      copy(conditions: @conditions + [clause], binds: @binds + binds)
-    end
-
-    # a..b is BETWEEN, a...b is >= and <, and an open end drops that bound.
-    def range_condition(name, range, parts, binds)
-      low = range.begin
-      high = range.end
-      bounds = []
-      if !low.nil? && !high.nil? && !range.exclude_end?
-        parts << "#{name} BETWEEN ? AND ?"
-        binds << low
-        binds << high
-        return
-      end
-      unless low.nil?
-        bounds << "#{name} >= ?"
-        binds << low
-      end
-      unless high.nil?
-        bounds << (range.exclude_end? ? "#{name} < ?" : "#{name} <= ?")
-        binds << high
-      end
-      parts << (bounds.empty? ? "#{name} IS NOT NULL" : bounds.join(" AND "))
+      clause = Spinoff.condition_sql(conditions, binds)
+      copy(conditions: @conditions + [negate ? "NOT #{clause}" : clause], binds: @binds + binds)
     end
 
     def copy(columns: @columns, conditions: @conditions, binds: @binds, orders: @orders, limit: @limit, offset: @offset,
              conflict: @conflict, joins: @joins, last_table: @last_table, groups: @groups, having: @having,
-             having_binds: @having_binds)
+             having_binds: @having_binds, order_binds: @order_binds, distinct: @distinct)
       Dataset.new(@db, @table, columns, conditions, binds, orders, limit, offset, conflict, joins, last_table,
-                  groups, having, having_binds)
+                  groups, having, having_binds, order_binds, distinct)
     end
   end
 end

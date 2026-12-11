@@ -1,0 +1,62 @@
+require "minitest/autorun"
+require_relative "../lib/spinoff"
+
+# Conditions, orders and selections beyond plain columns.
+class DatasetFeaturesTest < Minitest::Test
+  def setup
+    @db = Spinoff.sqlite(":memory:")
+    @db.run("CREATE TABLE words (id INTEGER PRIMARY KEY, term TEXT, kind TEXT, rank INTEGER);" \
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY, word_id INTEGER, term TEXT)")
+    @words = @db[:words]
+    [["pen", "n", 3], ["pencil", "n", 1], ["run", "v", 2], ["50%", "n", nil]].each { |t, k, r| @words.insert(term: t, kind: k, rank: r) }
+    @db[:notes].insert(word_id: 1, term: "for ink")
+  end
+
+  def test_or_and_like
+    assert_equal [1, 3], @words.where(Spinoff.or({ term: "pen" }, { kind: "v", rank: 2 })).select_map(:id)
+    assert_equal [1, 2], @words.where(Spinoff.like(:term, "pen%")).order(:id).select_map(:id)
+    assert_equal [4], @words.where(Spinoff.like(:term, "%#{Spinoff.escape_like("0%")}")).select_map(:id)
+    assert_equal [3], @words.exclude(Spinoff.or(Spinoff.like(:term, "pen%"), { rank: nil })).select_map(:id)
+    dotted = Spinoff.lit("replace(\"term\", ?, '')", "e")
+    assert_equal [1, 2], @words.where(Spinoff.like(dotted, "pn%")).order(:id).select_map(:id)
+    notes = @db[:notes].select(:word_id)
+    assert_equal [1, 2], @words.where(Spinoff.or({ id: notes }, { rank: 0...2 })).where(kind: "n").order(:id).select_map(:id)
+    assert_raises(ArgumentError) { Spinoff.or }
+  end
+
+  def test_order_by_an_expression
+    exact = Spinoff.lit("CASE WHEN \"term\" = ? THEN 0 ELSE 1 END", "run")
+    scope = @words.where(Spinoff.or({ kind: "n" }, { kind: "v" })).order(exact, Spinoff.lit("coalesce(\"rank\", 9)"))
+    assert_equal %w[run pencil pen 50%], scope.select_map(:term)
+    assert_equal 4, scope.count
+    assert_equal "run", scope.get(:term)
+    assert_includes scope.limit(2).sql, "CASE WHEN \"term\" = 'run'"
+    assert_equal [1, 2, 3, 4], scope.order(:id).select_map(:id)
+    assert_equal [4, 3, 2, 1], scope.reverse_order(:id).select_map(:id)
+  end
+
+  def test_distinct_and_selections
+    assert_equal %w[n v], @words.select(:kind).distinct.order(:kind).select_map(:kind)
+    assert_equal 2, @words.select(:kind).distinct.count
+    assert_equal [["pen", 3], ["pencil", 1]], @words.where(id: [1, 2]).order(:id).select_rows(:term, :rank)
+    assert_equal({ "pen" => 1, "run" => 3 }, @words.where(id: [1, 3]).select_hash(:term, :id))
+    assert_equal({ "n" => %w[pen pencil 50%], "v" => ["run"] }, @words.order(:id).select_hash_groups(:kind, :term))
+  end
+
+  def test_joined_columns_of_one_name_stay_apart
+    joined = @words.join(:notes, word_id: :id)
+    term = Spinoff.qualify(:words, :term)
+    note = Spinoff.qualify(:notes, :term)
+    assert_equal [["pen", "for ink"]], joined.select_rows(term, note)
+    assert_equal ["for ink"], joined.select_map(note)
+    assert_equal({ "pen" => "for ink" }, joined.select_hash(term, note))
+  end
+
+  def test_presence
+    assert @words.any?
+    assert @words.where(id: 9).none?
+    assert @db.table_exists?(:words)
+    refute @db.table_exists?("verbs")
+    assert_raises(ArgumentError) { @words.select(Spinoff.lit("1")).all }
+  end
+end

@@ -8,10 +8,10 @@ mkdir -p build
 spinel="${SPINEL_ROOT:?set SPINEL_ROOT to a built Spinel checkout}/bin/spinel"
 "$spinel" --version
 flags=(--strict-require)
-probes=(probe models date_columns)
+probes=(probe models date_columns contention)
 if [[ ${1:-} == --bundled-sqlite ]]; then
   flags+=(-D SPINOFF_BUNDLED_SQLITE)
-  probes=(probe)
+  probes=(probe contention)
   shift
 fi
 if [[ $# -ne 0 ]]; then

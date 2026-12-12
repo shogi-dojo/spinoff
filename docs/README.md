@@ -4,5 +4,6 @@ Plain-Markdown documentation for the `spin-off` gem (`require "spinoff"`).
 
 - [Getting Started](getting-started.md) — install, connecting, datasets, writes and transactions
 - [Migrations](migrations.md) — migrations as a literal list, backups before migrating, rolling back, and Sequel's `schema_info`
+- [Several processes, one database](concurrency.md) — busy errors, bounded waits, and where to retry
 - [Coming from Sequel](coming-from-sequel.md) — the Sequel API next to Spinoff's, and what Spinoff leaves out
 - [Developing Spinoff](../DEVELOPING.md) — the compiler rules it keeps, verification on both runtimes, and releases

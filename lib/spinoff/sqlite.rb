@@ -36,9 +36,16 @@ module Spinoff
       when /\AFOREIGN KEY constraint failed/ then ForeignKeyConstraintViolation.new(message)
       when /\ANOT NULL constraint failed/ then NotNullConstraintViolation.new(message)
       when /\ACHECK constraint failed/ then CheckConstraintViolation.new(message)
+      when /\Adatabase (table )?is locked/ then DatabaseBusy.new(message)
       else new(message)
       end
     end
+  end
+
+  # SQLITE_BUSY or SQLITE_LOCKED ("database is locked"): another connection holds the lock
+  # past the busy timeout, or this transaction read a snapshot another process has since
+  # written past. Roll back and retry the whole transaction; never retry one statement.
+  class DatabaseBusy < SQLiteError
   end
 
   class ConstraintViolation < SQLiteError

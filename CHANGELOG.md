@@ -6,6 +6,11 @@ Spinoff follows [Semantic Versioning](https://semver.org). The version lives in
 
 ## [Unreleased]
 
+### Added
+
+- `Spinoff::DatabaseBusy`, a `SQLiteError` subclass, for SQLite’s "database is locked": a lock held past the busy timeout, a stale WAL snapshot that cannot become a writer, or a COMMIT blocked by a reader. Code rescuing `SQLiteError` is unaffected.
+- docs/concurrency.md: connection ownership, busy timeouts and safe retry boundaries, checked by a cross-process contention probe on CRuby, native FFI and the bundled adapter.
+
 ## [0.7.0] - 2026-12-12
 
 ### Added

@@ -29,6 +29,7 @@
 | `transaction(savepoint: true)` | A nested `transaction` is always a savepoint |
 | `transaction(mode: :immediate)`, `transaction(rollback: :always)` | `transaction(immediate: true)`, `transaction(rollback: true)` |
 | `Sequel::UniqueConstraintViolation` and the other constraint errors | `Spinoff::UniqueConstraintViolation`, ... |
+| `Sequel::SerializationFailure` and other "database is locked" errors (`Sequel::DatabaseError`) | `Spinoff::DatabaseBusy`, for every busy or locked case; see [concurrency.md](concurrency.md) |
 | `DateTime :at` columns, read as `Time` | `t.datetime :at`; a `Time` is written in UTC, and `Spinoff.time(row["at"])` reads it |
 | `TrueClass` columns, read as `true`/`false` | `t.boolean`; rows hold `1` or `0` |
 | `Sequel.connect(url, readonly: true)` | `Spinoff.sqlite(path, readonly: true)` |

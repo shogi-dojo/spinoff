@@ -1,0 +1,87 @@
+# Several processes, one database
+
+What happens when processes write the same SQLite file at once, and where an app may
+safely retry. Every case below is exercised by `probe/contention.rb`, which forks two
+workers and orders their steps through pipes. It runs on CRuby, natively and with the
+bundled adapter, and the three outputs must match. `test/contention_test.rb` covers the
+error classes and the bounded waits.
+
+## Who owns a connection
+
+- Open a connection in the process that uses it, after `fork`. A connection opened
+  before forking and used in both processes shares SQLite's file locks between them.
+  Road's server forks its workers after boot, so open lazily on the first query.
+- Use one connection from one thread at a time. Spinoff keeps the transaction depth and
+  prepared statements on the `Database` object.
+- Set the busy timeout on every connection you open:
+  `db.run("PRAGMA busy_timeout = 2000")`. It is a per-connection setting, and the default
+  is 0, which fails at once.
+- WAL (`PRAGMA journal_mode = WAL`) lets readers and one writer work at the same time,
+  and persists in the file. Under the default rollback journal, a read blocks every
+  writer's COMMIT.
+
+## The error
+
+`Spinoff::DatabaseBusy` (a `Spinoff::SQLiteError`, message `database is locked`) means
+one of three things:
+
+| Situation | Waits for the busy timeout? |
+| --- | --- |
+| Another connection holds the write lock (`BEGIN IMMEDIATE`, or a write in progress) | yes, then raises |
+| This transaction read a WAL snapshot and another process has since committed, so it can no longer become a writer | no, raises at once |
+| Rollback journal: this COMMIT needs an exclusive lock while another connection is reading | yes, then raises |
+
+SQLite reports all three with the same message, so Spinoff cannot tell them apart.
+Sequel calls the second one `SerializationFailure`. Constraint failures stay separate:
+`DatabaseBusy` is never a `ConstraintViolation`.
+
+## What `transaction` does when it is raised
+
+The whole transaction is gone and nothing is half written. Spinoff rolls back. If
+SQLite already rolled back, nothing is left to undo, and the first error is raised.
+After a failed COMMIT, the transaction's writes do not appear either. The same `Database`
+keeps working: the next `transaction`, nested savepoints included, starts clean.
+
+## Retrying
+
+Retry the whole transaction block, never one statement inside it. The block's reads
+belong to the snapshot that failed. Spinoff never replays a block by itself, because
+only the app knows whether the block is safe to run twice (no emails, no HTTP calls).
+
+```ruby
+def purchase(db, buyer)
+  attempts = 0
+  begin
+    db.transaction(immediate: true) do
+      db.run("UPDATE items SET qty = qty - 1 WHERE id = 1 AND qty > 0")
+      raise SoldOut unless db.single_value("SELECT changes()", []) == 1
+      db[:orders].insert(item_id: 1, buyer: buyer)
+    end
+  rescue Spinoff::DatabaseBusy
+    attempts += 1
+    retry if attempts < 3
+    raise
+  end
+end
+```
+
+- Use `transaction(immediate: true)` when the block reads and then writes. It takes the
+  write lock first, so it waits for the busy timeout instead of failing on a stale
+  snapshot.
+- Write stock changes as one conditional statement (`... WHERE qty > 0`) and check
+  `changes()`. Reading the quantity first and writing it back loses updates.
+- Leave a uniqueness failure (`UniqueConstraintViolation`) alone: it is an answer, not
+  a busy database.
+
+## Cursors
+
+A statement left on a row holds its read snapshot. In WAL mode, that connection's writes
+then fail with `DatabaseBusy` once another process has committed, and the log cannot be
+checkpointed past it. In rollback-journal mode it blocks every other writer's COMMIT.
+Finish iterating (or `reset` the statement) before writing. `PRAGMA wal_checkpoint(TRUNCATE)`
+reports 0 (not busy) once no reader is open.
+
+## Not covered here
+
+Connection pools, throughput tuning, and choosing busy timeouts under load. Connection
+settings on every connection are a separate topic (Ruby Spins task 08).

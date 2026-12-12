@@ -146,7 +146,89 @@ module Spinoff
 
   # A Database on a new Spinoff::SQLite connection to path. readonly: true opens a file
   # that must exist and refuses writes, for another app's database.
-  def self.sqlite(path, readonly: false) = Database.new(SQLite.new(path, readonly: readonly))
+  #
+  # The other options are SQLite settings that every new connection starts without, so
+  # pass them on each open (docs/connections.md). nil leaves SQLite's default:
+  #
+  #   Spinoff.sqlite("app.sqlite3", journal_mode: "wal", synchronous: "normal",
+  #                  foreign_keys: true, busy_timeout: 2000)
+  #
+  # foreign_keys and busy_timeout (milliseconds) last for this connection only.
+  # journal_mode is stored in the file ("wal" persists); synchronous is per connection.
+  # Each is applied before anything else runs, then read back. Invalid options raise
+  # ArgumentError before the file is opened. A setting SQLite does not apply (WAL on an
+  # in-memory database) raises SQLiteError, and the connection is closed first.
+  # journal_mode cannot be set on a read-only connection.
+  def self.sqlite(path, readonly: false, foreign_keys: nil, busy_timeout: nil, journal_mode: nil, synchronous: nil)
+    settings = ConnectionSettings.new(readonly, foreign_keys, busy_timeout, journal_mode, synchronous)
+    db = Database.new(SQLite.new(path, readonly: readonly))
+    begin
+      settings.apply(db)
+    rescue StandardError => e
+      db.close
+      raise e
+    end
+    db
+  end
+
+  # The per-connection options of Spinoff.sqlite, checked before the file is opened.
+  class ConnectionSettings
+    JOURNAL_MODES = ["wal", "delete", "truncate", "persist", "memory", "off"].freeze
+    SYNCHRONOUS = ["off", "normal", "full", "extra"].freeze # PRAGMA synchronous reports the index
+
+    def initialize(readonly, foreign_keys, busy_timeout, journal_mode, synchronous)
+      unless foreign_keys.nil? || foreign_keys == true || foreign_keys == false
+        raise ArgumentError, "foreign_keys must be true, false or nil"
+      end
+      unless busy_timeout.nil? || (busy_timeout.is_a?(Integer) && busy_timeout >= 0)
+        raise ArgumentError, "busy_timeout must be a non-negative Integer of milliseconds"
+      end
+      unless journal_mode.nil? || JOURNAL_MODES.include?(journal_mode.to_s.downcase)
+        raise ArgumentError, "journal_mode must be one of #{JOURNAL_MODES.join(", ")}"
+      end
+      unless synchronous.nil? || SYNCHRONOUS.include?(synchronous.to_s.downcase)
+        raise ArgumentError, "synchronous must be one of #{SYNCHRONOUS.join(", ")}"
+      end
+      if readonly && !journal_mode.nil?
+        raise ArgumentError, "journal_mode cannot be set on a read-only connection"
+      end
+      @foreign_keys = foreign_keys
+      @busy_timeout = busy_timeout
+      @journal_mode = journal_mode.nil? ? "" : journal_mode.to_s.downcase
+      @synchronous = synchronous.nil? ? "" : synchronous.to_s.downcase
+    end
+
+    # Sets each option, then reads it back.
+    def apply(db)
+      unless @journal_mode.empty?
+        actual = db.single_value("PRAGMA journal_mode = #{@journal_mode}", []).to_s.downcase
+        mismatch("journal_mode", @journal_mode, actual) unless actual == @journal_mode
+      end
+      unless @synchronous.empty?
+        db.run("PRAGMA synchronous = #{@synchronous}")
+        actual = db.single_value("PRAGMA synchronous", [])
+        expected = SYNCHRONOUS.index(@synchronous)
+        mismatch("synchronous", @synchronous, actual.to_s) unless actual == expected
+      end
+      unless @foreign_keys.nil?
+        db.run("PRAGMA foreign_keys = #{@foreign_keys ? "ON" : "OFF"}")
+        actual = db.single_value("PRAGMA foreign_keys", [])
+        mismatch("foreign_keys", @foreign_keys.to_s, actual.to_s) unless actual == (@foreign_keys ? 1 : 0)
+      end
+      unless @busy_timeout.nil?
+        db.run("PRAGMA busy_timeout = #{@busy_timeout}")
+        actual = db.single_value("PRAGMA busy_timeout", [])
+        mismatch("busy_timeout", @busy_timeout.to_s, actual.to_s) unless actual == @busy_timeout
+      end
+      nil
+    end
+
+    private
+
+    def mismatch(name, expected, actual)
+      raise SQLiteError, "#{name} #{expected} was not applied: the connection reports #{actual}"
+    end
+  end
 
   # A Time as it is stored: UTC, "2026-12-10 10:00:00.500000". This is the text Sequel writes
   # in a process whose zone is UTC, and it sorts in time order.

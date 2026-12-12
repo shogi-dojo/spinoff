@@ -1,0 +1,61 @@
+# Opening connections
+
+SQLite keeps some settings in the database file and the rest on each connection.
+Spinoff opens connections with SQLite's defaults, so an app that wants foreign keys
+enforced or a busy timeout has to ask on every open: in every worker, after every
+reconnect, in every child process.
+
+## The recipe
+
+```ruby
+def connect
+  Spinoff.sqlite(ENV.fetch("DATABASE_PATH"),
+                 journal_mode: "wal",      # stored in the file; harmless to repeat
+                 synchronous: "normal",    # per connection; with WAL, durable across app crashes
+                 foreign_keys: true,       # per connection; off by default
+                 busy_timeout: 2000)       # per connection, in milliseconds; 0 by default
+end
+```
+
+Call it after `fork`, lazily, in the process that will use the connection (Road's server
+forks its workers after boot). Each option is applied before anything else runs and then
+read back:
+
+- Invalid values (`busy_timeout: -1`, `journal_mode: "fast"`) raise `ArgumentError`
+  before the file is opened, so no empty database is created.
+- A value SQLite does not take (WAL on `":memory:"`) raises `Spinoff::SQLiteError`, and
+  the connection is closed first.
+- `readonly: true` takes `foreign_keys:` and `busy_timeout:`, but refuses `journal_mode:`.
+  A read-only connection must not switch another app's database to WAL.
+- Leave an option out to keep SQLite's default. Spinoff changes nothing by itself, so
+  existing apps keep their durability settings.
+
+## What each connection starts with
+
+Read back with `PRAGMA` on CRuby (sqlite3 gem 2.10.2, SQLite 3.54.1), natively (system
+SQLite 3.43.2) and with the bundled adapter, all identical (`probe/connections.rb`):
+
+| Connection | foreign_keys | busy_timeout | synchronous | journal_mode |
+| --- | --- | --- | --- | --- |
+| New file, no options | 0 | 0 | 2 (full) | delete |
+| With the recipe's options | 1 | 2000 | 1 (normal) | wal |
+| A second connection, no options | 0 | 0 | 1 | wal |
+| Reopened with the options | 1 | 2000 | 1 | wal |
+| Read-only, `foreign_keys:` and `busy_timeout:` | 1 | 100 | 1 | wal |
+| `":memory:"` | per options | 0 | 2 | memory |
+| A child process, with the options | 1 | 2000 | 1 | wal |
+
+`journal_mode = wal` persists in the file. `foreign_keys` and `busy_timeout` never carry
+over. A second connection shows `synchronous` 1 on these builds because SQLite's
+default for WAL databases is NORMAL; ask for it explicitly rather than rely on that.
+
+`Spinoff::Migrator.run` turns foreign keys off while migrations run and restores the
+connection's setting afterwards, also when a migration fails.
+
+## fork
+
+Close every connection before forking, and open new ones in the child. SQLite's locks
+belong to the process, and its bookkeeping of them does not survive `fork`. On a native
+build, a child that opens the same WAL database while the parent still holds
+connections gets `locking protocol` on its first query. The sqlite3 gem on CRuby hides
+this: it warns, then closes the inherited connections in the child. Do not rely on it.

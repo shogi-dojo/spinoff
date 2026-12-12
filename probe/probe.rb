@@ -268,3 +268,11 @@ altered[:events].insert(edit_id: 1)
 show "rebuilt", [Spinoff::Migrator.run(altered, steps), altered[:edits].insert(word_id: nil), altered[:events].count]
 show "rebuilt sql", altered[:sqlite_master].where(tbl_name: "edits").order(:name).select_map(:sql)
 altered.close
+
+DB.run("CREATE TABLE payloads (id INTEGER PRIMARY KEY, data BLOB)")
+payloads = DB[:payloads]
+payloads.insert(id: 1, data: Spinoff.blob([0, 255, 1, 0, 128].pack("C*")))
+payloads.insert(id: 2, data: Spinoff.blob(""))
+payloads.insert(id: 3, data: "text".b)
+show "binary values", payloads.order(:id).select_map(:data).map(&:bytes)
+show "SQLite storage classes", DB.single_value("SELECT group_concat(typeof(data), ',') FROM payloads", [])

@@ -27,6 +27,7 @@
 # the classes with the database, for a test or a start-up check.
 require_relative "../spinoff"
 require "json"
+require "date"
 
 module Spinoff
   # What a record was refused for. errors is the record's Errors.
@@ -72,7 +73,7 @@ module Spinoff
   # One column of a model: its type, whether it may be null, its default and its longest text.
   class ModelColumn
     LIMIT = 255
-    TYPES = [:integer, :string, :text, :float, :boolean, :datetime, :json].freeze
+    TYPES = [:integer, :string, :text, :float, :boolean, :date, :datetime, :json].freeze
 
     attr_reader :name, :type, :null, :default, :limit
 
@@ -90,6 +91,7 @@ module Spinoff
       return nil if stored.nil?
       case @type
       when :boolean then stored == 1 || stored == true
+      when :date then Date.iso8601(stored)
       when :datetime then stored.is_a?(Time) ? stored : Spinoff.time(stored)
       when :json then JSON.parse(stored)
       else stored
@@ -105,6 +107,7 @@ module Spinoff
       when :integer then value.is_a?(String) && value.match?(/\A-?\d{1,18}\z/) ? value.to_i : value
       when :float then value.is_a?(Integer) ? value.to_f : value
       when :boolean then boolean(value)
+      when :date then value.is_a?(Date) ? value.iso8601 : value
       when :datetime then value.is_a?(Time) ? Spinoff.timestamp(value) : value
       when :json then JSON.generate(value)
       else value.is_a?(Symbol) ? value.to_s : value
@@ -119,12 +122,19 @@ module Spinoff
       when :integer then stored.is_a?(Integer) ? nil : "is not a whole number"
       when :float then stored.is_a?(Float) ? nil : "is not a number"
       when :boolean then [0, 1].include?(stored) ? nil : "is not true or false"
+      when :date then date?(stored) ? nil : "is not a date"
       when :datetime then stored.is_a?(String) && stored.match?(/\A\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d/) ? nil : "is not a time"
       else text_problem(stored)
       end
     end
 
     private
+
+    def date?(value)
+      value.is_a?(String) && value.match?(/\A\d{4}-\d\d-\d\d\z/) && !Date.iso8601(value).nil?
+    rescue Date::Error
+      false
+    end
 
     def boolean(value)
       return 1 if value == true || value == "true" || value == "1"
@@ -279,7 +289,7 @@ module Spinoff
 
     # A column: its reader returns the Ruby value (true, a Time, parsed JSON), its writer takes
     # one. Types: :integer, :string (up to 255 characters, or limit:), :text, :float, :boolean,
-    # :datetime and :json. A default is set on new records.
+    # :date, :datetime and :json. A default is set on new records.
     def self.column(name, type, null: true, default: nil, limit: nil)
       column_arguments[name.to_s] = [type, null, default, limit]
       define_method(name) { read(name.to_s) }

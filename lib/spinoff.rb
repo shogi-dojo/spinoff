@@ -51,6 +51,17 @@ module Spinoff
 
   def self.lit(sql, *binds) = Literal.new(sql, binds)
 
+  # Binary SQLite values are explicit so a binary-encoded HTTP String still binds as TEXT.
+  class Blob
+    attr_reader :bytes
+
+    def initialize(bytes)
+      @bytes = bytes.b
+    end
+  end
+
+  def self.blob(bytes) = Blob.new(bytes)
+
   # column LIKE pattern as a condition, with \\ escaping: where(Spinoff.like(:name, "pen%")).
   # column may be an SQL expression: Spinoff.like(Spinoff.lit("replace(\"reading\", '.', '')"), "ta%").
   # SQLite folds the case of ASCII letters only.
@@ -195,6 +206,7 @@ module Spinoff
     when false then "0"
     when Integer, Float then value.to_s
     when Time then "'#{timestamp(value)}'"
+    when Blob then "X'#{value.bytes.unpack1("H*")}'"
     else "'#{value.to_s.gsub("'", "''")}'"
     end
   end
@@ -327,6 +339,7 @@ module Spinoff
         when Integer then st.bind_int(i + 1, value)
         when Float then st.bind_float(i + 1, value)
         when Time then st.bind_text(i + 1, Spinoff.timestamp(value))
+        when Blob then st.bind_blob(i + 1, value.bytes)
         else st.bind_text(i + 1, value.to_s)
         end
       end
@@ -338,6 +351,7 @@ module Spinoff
       when SQLite::INTEGER then st.int(i)
       when SQLite::FLOAT then st.float(i)
       when SQLite::NULL then nil
+      when SQLite::BLOB then st.blob(i)
       else st.text(i)
       end
     end

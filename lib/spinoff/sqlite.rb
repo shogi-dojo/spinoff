@@ -98,6 +98,10 @@ if RUBY_ENGINE == "spinel"
       int spinoff_st_bind_text(long st, int i, const char *s, long len) {
         return sqlite3_bind_text((sqlite3_stmt *)(intptr_t)st, i, s, (int)len, SQLITE_TRANSIENT);
       }
+      int spinoff_st_bind_blob(long st, int i, const char *s, long len) {
+        if (len == 0) return sqlite3_bind_zeroblob((sqlite3_stmt *)(intptr_t)st, i, 0);
+        return sqlite3_bind_blob64((sqlite3_stmt *)(intptr_t)st, i, s, (sqlite3_uint64)len, SQLITE_TRANSIENT);
+      }
       /* 1 row ready, 0 done, -1 error (the database's errmsg says why). */
       int spinoff_st_step(long st) {
         int rc = sqlite3_step((sqlite3_stmt *)(intptr_t)st);
@@ -109,6 +113,12 @@ if RUBY_ENGINE == "spinel"
         const unsigned char *t = sqlite3_column_text(s, i);
         sp_ffi_bin_len = sqlite3_column_bytes(s, i);
         return t ? (const char *)t : "";
+      }
+      const char *spinoff_st_blob(long st, int i) {
+        sqlite3_stmt *s = (sqlite3_stmt *)(intptr_t)st;
+        const void *bytes = sqlite3_column_blob(s, i);
+        sp_ffi_bin_len = sqlite3_column_bytes(s, i);
+        return bytes ? (const char *)bytes : "";
       }
       double spinoff_st_float(long st, int i) { return sqlite3_column_double((sqlite3_stmt *)(intptr_t)st, i); }
       int spinoff_st_type(long st, int i) { return sqlite3_column_type((sqlite3_stmt *)(intptr_t)st, i); }
@@ -131,6 +141,8 @@ if RUBY_ENGINE == "spinel"
     ffi_func :spinoff_st_reset, [:long], :int
     ffi_func :spinoff_st_bind_int, [:long, :int, :long], :int
     ffi_func :spinoff_st_bind_text, [:long, :int, :binstr, :long], :int
+    ffi_func :spinoff_st_bind_blob, [:long, :int, :binstr, :long], :int
+    ffi_func :spinoff_st_blob, [:long, :int], :binstr
     ffi_func :spinoff_st_step, [:long], :int
     ffi_func :spinoff_st_int, [:long, :int], :long
     ffi_func :spinoff_st_text, [:long, :int], :binstr
@@ -175,6 +187,14 @@ if RUBY_ENGINE == "spinel"
           SpinoffSQL.spinoff_st_bind_null(@st, i)
           self
         end
+
+        def bind_blob(i, value)
+          rc = SpinoffSQL.spinoff_st_bind_blob(@st, i, value, value.bytesize)
+          raise Spinoff::SQLiteError.for(SpinoffSQL.spinoff_db_errmsg(@db)) unless rc.zero?
+          self
+        end
+
+        def blob(i) = SpinoffSQL.spinoff_st_blob(@st, i).b
 
         def column_count = SpinoffSQL.spinoff_st_count(@st)
         def column_name(i) = SpinoffSQL.spinoff_st_name(@st, i)
@@ -276,6 +296,13 @@ else
           @st.bind_param(i, nil)
           self
         end
+
+        def bind_blob(i, value)
+          @st.bind_param(i, value.b)
+          self
+        end
+
+        def blob(i) = @row[i].to_s.b
 
         def column_count = @st.columns.size
         def column_name(i) = @st.columns[i]

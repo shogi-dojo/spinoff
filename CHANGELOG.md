@@ -6,6 +6,12 @@ Spinoff follows [Semantic Versioning](https://semver.org). The version lives in
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-12
+
+### Added
+
+- Typed date columns and SQLite BLOB values for native apps.
+
 ## [0.5.0] - 2026-12-11
 
 What the dictionary app (jibiki) needed to move off Sequel.

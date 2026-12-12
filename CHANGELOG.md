@@ -11,8 +11,8 @@ Spinoff follows [Semantic Versioning](https://semver.org). The version lives in
 ### Added
 
 - Spinel builds can select its bundled `sqlite3` package with `-D SPINOFF_BUNDLED_SQLITE`.
-  It uses the adapter shared with CRuby, with the same dataset, model and migration API.
-  The existing FFI adapter remains the default.
+  It shares CRuby's adapter for datasets and migrations. Native builds that use
+  `Spinoff::Model` continue to use the default FFI adapter.
 
 ## [0.6.0] - 2026-12-12
 

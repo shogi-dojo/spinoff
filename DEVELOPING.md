@@ -19,9 +19,11 @@ SPINEL_ROOT=/path/to/spinel bin/probe
 SPINEL_ROOT=/path/to/spinel bin/probe --bundled-sqlite
 ```
 
-The probes compare each native adapter with CRuby. For the bundled adapter, use a compiler
-checkout with its sqlite3 C extension built. Both adapters were checked against
-[Road's Spinel pin](https://github.com/shogi-dojo/spinel/commit/2cee0d0120746651d799d2841bee69864037b041).
+The probes compare native output with CRuby. The default probe covers datasets, migrations,
+models and typed date columns. The bundled adapter probe covers datasets and migrations and
+requires the compiler's sqlite3 C extension. On [Road's Spinel pin](https://github.com/shogi-dojo/spinel/commit/2cee0d0120746651d799d2841bee69864037b041),
+the bundled package and Spinoff's model macros trigger compile errors when used together.
+Use the default adapter for native models.
 
 Spinoff grew out of [Ruby on Road](https://github.com/shogi-dojo/ruby-on-road), whose
 `docs/sequel-on-spinel.md` records why porting Sequel itself is not practical.

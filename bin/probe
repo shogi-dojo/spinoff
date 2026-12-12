@@ -8,15 +8,17 @@ mkdir -p build
 spinel="${SPINEL_ROOT:?set SPINEL_ROOT to a built Spinel checkout}/bin/spinel"
 "$spinel" --version
 flags=(--strict-require)
+probes=(probe models date_columns)
 if [[ ${1:-} == --bundled-sqlite ]]; then
   flags+=(-D SPINOFF_BUNDLED_SQLITE)
+  probes=(probe)
   shift
 fi
 if [[ $# -ne 0 ]]; then
   echo "Usage: bin/probe [--bundled-sqlite]" >&2
   exit 2
 fi
-for probe in probe models date_columns; do
+for probe in "${probes[@]}"; do
   rm -f build/ruby.db* build/native.db*
   ruby "probe/$probe.rb" build/ruby.db > "build/$probe.ruby.txt"
   "$spinel" "${flags[@]}" "probe/$probe.rb" -o "build/$probe"

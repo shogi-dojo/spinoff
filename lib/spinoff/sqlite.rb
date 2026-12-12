@@ -66,7 +66,8 @@ module Spinoff
   end
 end
 
-if RUBY_ENGINE == "spinel"
+# Spinel selects this at build time, so only the chosen driver is linked.
+if RUBY_ENGINE == "spinel" && !defined?(SPINOFF_BUNDLED_SQLITE)
   module SpinoffSQL
     ffi_lib "sqlite3"
     ffi_source <<~C

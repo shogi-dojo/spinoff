@@ -7,10 +7,19 @@ cd "$root"
 mkdir -p build
 spinel="${SPINEL_ROOT:?set SPINEL_ROOT to a built Spinel checkout}/bin/spinel"
 "$spinel" --version
+flags=(--strict-require)
+if [[ ${1:-} == --bundled-sqlite ]]; then
+  flags+=(-D SPINOFF_BUNDLED_SQLITE)
+  shift
+fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: bin/probe [--bundled-sqlite]" >&2
+  exit 2
+fi
 for probe in probe models date_columns; do
   rm -f build/ruby.db* build/native.db*
   ruby "probe/$probe.rb" build/ruby.db > "build/$probe.ruby.txt"
-  "$spinel" --strict-require "probe/$probe.rb" -o "build/$probe"
+  "$spinel" "${flags[@]}" "probe/$probe.rb" -o "build/$probe"
   "build/$probe" build/native.db > "build/$probe.native.txt"
   diff -u "build/$probe.ruby.txt" "build/$probe.native.txt"
   echo "$probe: $(wc -l < "build/$probe.ruby.txt" | tr -d ' ') lines match"

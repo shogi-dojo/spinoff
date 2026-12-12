@@ -12,5 +12,5 @@ Gem::Specification.new do |s|
   s.homepage = "https://github.com/shogi-dojo/spinoff"
   s.files = Dir["lib/**/*.rb"] + ["README.md", "LICENSE", "CHANGELOG.md"]
   s.required_ruby_version = ">= 3.3"
-  s.add_dependency "sqlite3", ">= 2.0" # CRuby only; native builds call libsqlite3 directly
+  s.add_dependency "sqlite3", ">= 2.0" # Spinel bundles sqlite3 for builds that select it
 end

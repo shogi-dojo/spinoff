@@ -1,7 +1,6 @@
 # Spinoff::Model on CRuby and native: columns, validation, hooks, associations, datasets.
 # Prints one line per check; bin/probe compares the two outputs.
 require "date"
-require "net/http"
 require_relative "../lib/spinoff/model"
 
 def show(name, value) = puts("#{name}: #{value.inspect}")

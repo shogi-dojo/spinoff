@@ -6,6 +6,14 @@ Spinoff follows [Semantic Versioning](https://semver.org). The version lives in
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-12
+
+### Added
+
+- Spinel builds can select its bundled `sqlite3` package with `-D SPINOFF_BUNDLED_SQLITE`.
+  It shares CRuby's adapter for datasets and migrations. Native builds that use
+  `Spinoff::Model` continue to use the default FFI adapter.
+
 ## [0.6.0] - 2026-12-12
 
 ### Added

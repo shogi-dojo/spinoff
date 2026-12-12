@@ -24,7 +24,10 @@ is `require "spinoff"`. Ruby 3.3+:
 bundle add spin-off
 ```
 
-Natively it calls libsqlite3 through Spinel's FFI; on CRuby it uses the sqlite3 gem.
+On CRuby, Spinoff uses the sqlite3 gem. The default Spinel build calls libsqlite3 through FFI.
+For datasets and migrations, `spinel -D SPINOFF_BUNDLED_SQLITE app.rb` selects Spinel's bundled
+sqlite3 package while keeping the same API and SQLite migration history.
+Use the default FFI adapter for native apps that use `Spinoff::Model`.
 
 ## Quick start
 

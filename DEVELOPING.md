@@ -7,18 +7,23 @@
 - Values are always bound through `?` placeholders. `sql` writes them in only for reading.
 - Statements are prepared once per SQL text and reused.
 - Rows are Hashes of Integer, Float, String or nil.
-- `Spinoff::SQLite` calls libsqlite3 through Spinel's FFI in native builds (no per-value
-  handles for the GC to walk, and no Mutex, so it stays on Spinel's single-threaded
-  runtime). On CRuby it wraps the sqlite3 gem.
+- `Spinoff::SQLite` defaults to the FFI adapter on Spinel. It avoids retaining Ruby C API
+  handles per row. With `-D SPINOFF_BUNDLED_SQLITE`, it uses the compiler's bundled sqlite3
+  package and the same adapter as CRuby. The flag selects the adapter at build time.
 
 ## Verify
 
 ```bash
 bundle exec rake test                               # CRuby
-SPINEL_ROOT=/path/to/spinel bin/probe               # CRuby and native output must match
+SPINEL_ROOT=/path/to/spinel bin/probe
+SPINEL_ROOT=/path/to/spinel bin/probe --bundled-sqlite
 ```
 
-Verified with shogi-dojo/spinel `514effe1f`, the revision Road pins.
+The probes compare native output with CRuby. The default probe covers datasets, migrations,
+models and typed date columns. The bundled adapter probe covers datasets and migrations and
+requires the compiler's sqlite3 C extension. On [Road's Spinel pin](https://github.com/shogi-dojo/spinel/commit/2cee0d0120746651d799d2841bee69864037b041),
+the bundled package and Spinoff's model macros trigger compile errors when used together.
+Use the default adapter for native models.
 
 Spinoff grew out of [Ruby on Road](https://github.com/shogi-dojo/ruby-on-road), whose
 `docs/sequel-on-spinel.md` records why porting Sequel itself is not practical.

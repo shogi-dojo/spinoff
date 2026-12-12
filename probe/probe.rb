@@ -276,3 +276,17 @@ payloads.insert(id: 2, data: Spinoff.blob(""))
 payloads.insert(id: 3, data: "text".b)
 show "binary values", payloads.order(:id).select_map(:data).map(&:bytes)
 show "SQLite storage classes", DB.single_value("SELECT group_concat(typeof(data), ',') FROM payloads", [])
+
+# Reopen the same file through SQLite's read-only path. In production, several apps
+# can read the same data while only the owner of the schema runs writes.
+DB.close
+readonly = Spinoff.sqlite(path, readonly: true)
+show "read-only reopen", [readonly[:schema_info].first, readonly[:payloads].count]
+begin
+  readonly[:payloads].insert(id: 4, data: "read-only")
+  raise "read-only insert unexpectedly succeeded"
+rescue Spinoff::SQLiteError
+  show "read-only insert refused", readonly[:payloads].count
+ensure
+  readonly.close
+end

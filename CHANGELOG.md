@@ -8,6 +8,7 @@ Spinoff follows [Semantic Versioning](https://semver.org). The version lives in
 
 ### Added
 
+- `Spinoff.sqlite` takes `journal_mode:`, `synchronous:`, `foreign_keys:` and `busy_timeout:`. Each is applied on open and read back. Invalid values raise `ArgumentError` before the file is opened, and a value SQLite refuses raises `SQLiteError` after closing the connection. Without them nothing changes. docs/connections.md has the recipe and a per-connection inventory checked on CRuby, native FFI and the bundled adapter.
 - `Spinoff::DatabaseBusy`, a `SQLiteError` subclass, for SQLite’s "database is locked": a lock held past the busy timeout, a stale WAL snapshot that cannot become a writer, or a COMMIT blocked by a reader. Code rescuing `SQLiteError` is unaffected.
 - docs/concurrency.md: connection ownership, busy timeouts and safe retry boundaries, checked by a cross-process contention probe on CRuby, native FFI and the bundled adapter.
 

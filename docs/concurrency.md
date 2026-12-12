@@ -14,7 +14,7 @@ error classes and the bounded waits.
 - Use one connection from one thread at a time. Spinoff keeps the transaction depth and
   prepared statements on the `Database` object.
 - Set the busy timeout on every connection you open:
-  `db.run("PRAGMA busy_timeout = 2000")`. It is a per-connection setting, and the default
+  `Spinoff.sqlite(path, busy_timeout: 2000)` ([connections.md](connections.md)). It is a per-connection setting, and the default
   is 0, which fails at once.
 - WAL (`PRAGMA journal_mode = WAL`) lets readers and one writer work at the same time,
   and persists in the file. Under the default rollback journal, a read blocks every

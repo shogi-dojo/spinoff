@@ -71,3 +71,11 @@ transaction, so raising in one undoes the write.
 
 `primary_key :code` names another key column, `primary_key :list_id, :word_id` a composite one:
 `ListItem[list_id, word_id]`.
+
+Use `:date` for a calendar date. The accessor returns a Ruby `Date`, and SQLite
+stores its ISO 8601 calendar date. Declare the matching migration field with
+`table.date :field`.
+
+For a raw dataset that stores opaque bytes, use `Spinoff.blob(bytes)` as the
+bound value. SQLite BLOB columns read as binary strings. Plain strings bind as
+TEXT even if they were read from a binary input stream.

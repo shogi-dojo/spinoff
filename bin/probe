@@ -7,7 +7,7 @@ cd "$root"
 mkdir -p build
 spinel="${SPINEL_ROOT:?set SPINEL_ROOT to a built Spinel checkout}/bin/spinel"
 "$spinel" --version
-for probe in probe models; do
+for probe in probe models date_columns; do
   rm -f build/ruby.db* build/native.db*
   ruby "probe/$probe.rb" build/ruby.db > "build/$probe.ruby.txt"
   "$spinel" --strict-require "probe/$probe.rb" -o "build/$probe"
